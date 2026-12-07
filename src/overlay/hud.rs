@@ -1,0 +1,485 @@
+//! The HUD: the always-on scoreboard in the corner of the screen ("two cards"
+//! layout, chosen from hud-concepts.png).
+//!
+//!   ┌──────────────────────────────────────────┐
+//!   │ [logo]  HFAM SEED 7                      │
+//!   │         ● UNDERWORLD CONNECTED           │
+//!   │ ┌ YOU ──────────────┐ ┌ TEAM ──────────┐ │
+//!   │ │ IGT       1:11:30 │ │ SHARDS     5/8 │ │
+//!   │ │ SHARDS          3 │ │ CHECKS      57 │ │
+//!   │ │ DEATHS          4 │ │                │ │
+//!   │ └───────────────────┘ └────────────────┘ │
+//!   └──────────────────────────────────────────┘
+//!
+//! Drawn straight onto the screen on a dark see-through panel. The status line
+//! under the seed name says whether results are reaching the website.
+//!
+//! Settings: `[hud]` in overlay_config.toml (HudConfig in config.rs).
+//! Every size below is in pixels on a 1080p screen; they scale with the screen
+//! height and `[hud] scale`.
+//!
+//! Dear ImGui's safe Rust API can't draw text at a chosen size with a chosen
+//! font, so this file calls the underlying C functions (`imgui::sys`) for that.
+//! Each `unsafe` block only passes pointers ImGui itself handed out this frame.
+
+use std::{ffi::c_char, ptr};
+
+use imgui::{FontId, Ui, sys};
+
+use crate::overlay::{config::HudConfig, icons::LoadedIcon, torrent::place_in_corner};
+
+/// The HUD's font: Archivo Black, Latin letters only (SIL Open Font License,
+/// assets/fonts/OFL-ArchivoBlack.txt).
+pub const HUD_FONT: &[u8] = include_bytes!("../../assets/fonts/ArchivoBlack-HUD.ttf");
+/// The HUD font is rasterised at this size and drawn smaller, so it stays sharp up to 4K.
+pub const HUD_FONT_PIXELS: f32 = 64.0;
+
+// ---- Layout, in 1080p pixels ----
+const PANEL_WIDTH: f32 = 470.0;
+const PANEL_ROUNDING: f32 = 10.0;
+const PAD_LEFT: f32 = 14.0;
+const PAD_TOP: f32 = 12.0;
+const PAD_RIGHT: f32 = 18.0;
+const PAD_BOTTOM: f32 = 12.0;
+const LOGO_SIZE: f32 = 58.0;
+const LOGO_GAP: f32 = 12.0;
+const SEED_SIZE: f32 = 21.0;
+const STATUS_SIZE: f32 = 12.0;
+const CARDS_TOP_GAP: f32 = 10.0;
+const CARD_GAP: f32 = 10.0;
+/// The YOU card is this much wider than the TEAM card (it holds the timer).
+const YOU_CARD_SHARE: f32 = 1.15 / 2.15;
+const CARD_PAD_X: f32 = 10.0;
+const CARD_PAD_Y: f32 = 6.0;
+const CARD_ROUNDING: f32 = 7.0;
+const CARD_TITLE_SIZE: f32 = 11.0;
+const ROW_SIZE: f32 = 18.0;
+const ROW_HEIGHT: f32 = 21.0;
+
+// ---- Fixed colours (the configurable ones are in HudConfig) ----
+const MUTED: [f32; 3] = [0.553, 0.533, 0.482]; // #8d887b
+const GOLD_LINE: [f32; 3] = [0.788, 0.655, 0.361]; // #c9a75c
+const GREEN: [f32; 3] = [0.624, 0.816, 0.541]; // #9fd08a
+const RED: [f32; 3] = [1.0, 0.541, 0.451]; // #ff8a73
+const AMBER: [f32; 3] = [0.910, 0.710, 0.290]; // #e8b54a
+
+/// The status line under the seed name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HudStatus {
+    /// The website answered the last upload.
+    Connected,
+    /// Waiting for the first answer from the website.
+    Connecting,
+    /// The last upload failed.
+    NotConnected,
+    /// There's no competition_config.toml (or it's broken).
+    NoOverlayFile,
+    /// overlay_config.toml has an error (details in the console).
+    SettingsError,
+}
+
+impl HudStatus {
+    fn text_and_color(self) -> (&'static str, [f32; 3]) {
+        match self {
+            Self::Connected => ("UNDERWORLD CONNECTED", GREEN),
+            Self::Connecting => ("CONNECTING...", MUTED),
+            Self::NotConnected => ("NOT CONNECTED \u{b7} NOT UPLOADING", RED),
+            Self::NoOverlayFile => ("NO OVERLAY FILE \u{b7} SEE SEEDS TAB", AMBER),
+            Self::SettingsError => ("SETTINGS ERROR \u{b7} SEE CONSOLE", RED),
+        }
+    }
+}
+
+/// What the HUD shows this frame (built in ui.rs from the game and the website).
+pub struct HudValues {
+    pub seed_name: String,
+    pub status: HudStatus,
+    pub your_igt: String,
+    /// True once you've finished: Your IGT is frozen and drawn in the finished colour.
+    pub finished: bool,
+    pub your_shards: String,
+    pub your_deaths: String,
+    /// "5/8": shards the team has found / shards the seed requires.
+    pub team_shards: String,
+    pub team_checks: String,
+}
+
+/// Always H:MM:SS, like a race timer: "0:04:09", "1:11:30", "10:00:00".
+pub fn format_igt(milliseconds: u64) -> String {
+    let total_seconds = milliseconds / 1_000;
+    let (hours, remainder) = (total_seconds / 3_600, total_seconds % 3_600);
+    format!("{hours}:{:02}:{:02}", remainder / 60, remainder % 60)
+}
+
+/// "5/8" when the seed has a shard requirement, otherwise just "5".
+pub fn format_shards(found: u32, required: Option<u32>) -> String {
+    match required {
+        Some(required) => format!("{found}/{required}"),
+        None => found.to_string(),
+    }
+}
+
+/// Packs a colour the way ImGui stores it (0xAABBGGRR).
+fn pack(color: [f32; 3], alpha: f32) -> u32 {
+    let channel = |value: f32| (value.clamp(0.0, 1.0) * 255.0).round() as u32;
+    (channel(alpha) << 24)
+        | (channel(color[2]) << 16)
+        | (channel(color[1]) << 8)
+        | channel(color[0])
+}
+
+fn vec2(x: f32, y: f32) -> sys::ImVec2 {
+    sys::ImVec2 { x, y }
+}
+
+/// Draws with the HUD font at any size onto the foreground (on top of the game).
+struct Painter {
+    draw_list: *mut sys::ImDrawList,
+    font: *mut sys::ImFont,
+    /// 1080p pixels -> real pixels.
+    scale: f32,
+}
+
+impl Painter {
+    fn measure(&self, size: f32, text: &str) -> f32 {
+        let mut out = vec2(0.0, 0.0);
+        let range = text.as_bytes().as_ptr_range();
+        unsafe {
+            sys::ImFont_CalcTextSizeA(
+                &mut out,
+                self.font,
+                size,
+                f32::MAX,
+                0.0,
+                range.start.cast::<c_char>(),
+                range.end.cast::<c_char>(),
+                ptr::null_mut(),
+            );
+        }
+        out.x
+    }
+
+    fn raw_text(&self, size: f32, pos: [f32; 2], color: u32, text: &str) {
+        let range = text.as_bytes().as_ptr_range();
+        unsafe {
+            sys::ImDrawList_AddText_FontPtr(
+                self.draw_list,
+                self.font,
+                size,
+                vec2(pos[0], pos[1]),
+                color,
+                range.start.cast::<c_char>(),
+                range.end.cast::<c_char>(),
+                0.0,
+                ptr::null(),
+            );
+        }
+    }
+
+    /// Text with a soft one-pixel shadow underneath, for crisp edges on the panel.
+    fn text(&self, size: f32, pos: [f32; 2], color: [f32; 3], text: &str) {
+        let shadow = self.scale.max(1.0);
+        self.raw_text(
+            size,
+            [pos[0], pos[1] + shadow],
+            pack([0.0, 0.0, 0.0], 0.6),
+            text,
+        );
+        self.raw_text(size, pos, pack(color, 1.0), text);
+    }
+
+    /// Text whose right edge is at `right`.
+    fn text_right(&self, size: f32, right: f32, y: f32, color: [f32; 3], text: &str) {
+        self.text(size, [right - self.measure(size, text), y], color, text);
+    }
+
+    /// Small letter-spaced caps, for the card titles ("YOU", "TEAM").
+    fn spaced(&self, size: f32, pos: [f32; 2], color: [f32; 3], text: &str) {
+        let spacing = size * 0.14;
+        let mut x = pos[0];
+        for (start, letter) in text.char_indices() {
+            let piece = &text[start..start + letter.len_utf8()];
+            self.text(size, [x, pos[1]], color, piece);
+            x += self.measure(size, piece) + spacing;
+        }
+    }
+
+    /// `text`, shortened with "..." if it's wider than `max_width`.
+    fn fit(&self, size: f32, text: &str, max_width: f32) -> String {
+        if self.measure(size, text) <= max_width {
+            return text.to_string();
+        }
+        let mut shortened = text.to_string();
+        while !shortened.is_empty() {
+            shortened.pop();
+            let candidate = format!("{}...", shortened.trim_end());
+            if self.measure(size, &candidate) <= max_width {
+                return candidate;
+            }
+        }
+        String::new()
+    }
+
+    fn rect(
+        &self,
+        min: [f32; 2],
+        max: [f32; 2],
+        fill: u32,
+        border: u32,
+        rounding: f32,
+        thickness: f32,
+    ) {
+        let all = sys::ImDrawFlags_RoundCornersAll as sys::ImDrawFlags;
+        unsafe {
+            sys::ImDrawList_AddRectFilled(
+                self.draw_list,
+                vec2(min[0], min[1]),
+                vec2(max[0], max[1]),
+                fill,
+                rounding,
+                all,
+            );
+            sys::ImDrawList_AddRect(
+                self.draw_list,
+                vec2(min[0], min[1]),
+                vec2(max[0], max[1]),
+                border,
+                rounding,
+                all,
+                thickness,
+            );
+        }
+    }
+
+    fn dot(&self, center: [f32; 2], radius: f32, color: [f32; 3]) {
+        unsafe {
+            // A faint halo, then the dot.
+            sys::ImDrawList_AddCircleFilled(
+                self.draw_list,
+                vec2(center[0], center[1]),
+                radius * 1.9,
+                pack(color, 0.25),
+                16,
+            );
+            sys::ImDrawList_AddCircleFilled(
+                self.draw_list,
+                vec2(center[0], center[1]),
+                radius,
+                pack(color, 1.0),
+                16,
+            );
+        }
+    }
+
+    /// One "LABEL ...... value" line inside a card.
+    fn row(
+        &self,
+        left: f32,
+        right: f32,
+        y: f32,
+        label: &str,
+        value: &str,
+        label_color: [f32; 3],
+        value_color: [f32; 3],
+    ) {
+        let size = ROW_SIZE * self.scale;
+        self.text(size, [left, y], label_color, label);
+        self.text_right(size, right, y, value_color, value);
+    }
+}
+
+/// Draws the whole HUD. Call once per frame, after the overlay's windows.
+pub fn draw(
+    ui: &Ui,
+    font: FontId,
+    logo: Option<&LoadedIcon>,
+    config: &HudConfig,
+    values: &HudValues,
+) {
+    // Borrow the HUD font just long enough to get ImGui's pointer to it; the
+    // font itself lives in the font atlas for as long as the overlay runs.
+    let font_ptr = {
+        let _font = ui.push_font(font);
+        unsafe { sys::igGetFont() }
+    };
+    let display = ui.io().display_size;
+    let s = (display[1] / 1080.0).max(0.1) * config.scale;
+    let p = Painter {
+        draw_list: unsafe { sys::igGetForegroundDrawList() },
+        font: font_ptr,
+        scale: s,
+    };
+
+    // ---- Panel size and place ----
+    let row_height = ROW_HEIGHT * s;
+    let card_height = CARD_PAD_Y * s * 2.0 + CARD_TITLE_SIZE * s * 1.3 + row_height * 3.0;
+    let width = PANEL_WIDTH * s;
+    let height = (PAD_TOP + LOGO_SIZE + CARDS_TOP_GAP + PAD_BOTTOM) * s + card_height;
+    let margin = [config.margin[0] * s, config.margin[1] * s];
+    let [left, top] = place_in_corner(config.corner, display, [width, height], margin);
+    let (right, bottom) = (left + width, top + height);
+
+    // Where the panel touches a screen edge, push that side off-screen so its
+    // border and rounded corner don't show there.
+    let bleed = PANEL_ROUNDING * s + 4.0;
+    let panel_min = [
+        if left <= 0.5 { left - bleed } else { left },
+        if top <= 0.5 { top - bleed } else { top },
+    ];
+    let panel_max = [
+        if right >= display[0] - 0.5 {
+            right + bleed
+        } else {
+            right
+        },
+        if bottom >= display[1] - 0.5 {
+            bottom + bleed
+        } else {
+            bottom
+        },
+    ];
+    p.rect(
+        panel_min,
+        panel_max,
+        pack([0.067, 0.075, 0.059], config.panel_opacity),
+        pack(GOLD_LINE, 0.55),
+        PANEL_ROUNDING * s,
+        2.0 * s,
+    );
+
+    // ---- Header: logo, seed name, status ----
+    let content_left = left + PAD_LEFT * s;
+    let content_right = right - PAD_RIGHT * s;
+    let header_top = top + PAD_TOP * s;
+    let logo_size = LOGO_SIZE * s;
+    let mut text_left = content_left;
+    if let Some(icon) = logo {
+        let logo_width = icon.width_for_height(logo_size).min(logo_size * 1.6);
+        unsafe {
+            sys::ImDrawList_AddImage(
+                p.draw_list,
+                icon.texture.id() as sys::ImTextureID,
+                vec2(content_left, header_top),
+                vec2(content_left + logo_width, header_top + logo_size),
+                vec2(0.0, 0.0),
+                vec2(1.0, 1.0),
+                pack([1.0, 1.0, 1.0], 1.0),
+            );
+        }
+        text_left += logo_width + LOGO_GAP * s;
+    }
+
+    let (seed_size, status_size) = (SEED_SIZE * s, STATUS_SIZE * s);
+    let header_text_height = seed_size + 5.0 * s + status_size;
+    let seed_y = header_top + (logo_size - header_text_height) / 2.0;
+    let seed_name = p.fit(
+        seed_size,
+        &values.seed_name.to_uppercase(),
+        content_right - text_left,
+    );
+    p.text(
+        seed_size,
+        [text_left, seed_y],
+        config.value_color,
+        &seed_name,
+    );
+
+    let status_y = seed_y + seed_size + 5.0 * s;
+    let (status_text, status_color) = values.status.text_and_color();
+    let dot_radius = 4.5 * s;
+    p.dot(
+        [text_left + dot_radius, status_y + status_size * 0.55],
+        dot_radius,
+        status_color,
+    );
+    p.text(
+        status_size,
+        [text_left + dot_radius * 2.0 + 6.0 * s, status_y],
+        status_color,
+        status_text,
+    );
+
+    // ---- The two cards ----
+    let cards_top = header_top + logo_size + CARDS_TOP_GAP * s;
+    let inner_width = content_right - content_left;
+    let you_width = (inner_width - CARD_GAP * s) * YOU_CARD_SHARE;
+    let you = [content_left, content_left + you_width];
+    let team = [content_left + you_width + CARD_GAP * s, content_right];
+
+    let igt_color = if values.finished {
+        config.finished_color
+    } else {
+        config.value_color
+    };
+    let cards: [(&str, [f32; 2], Vec<(&str, &str, [f32; 3])>); 2] = [
+        (
+            "YOU",
+            you,
+            vec![
+                ("IGT", values.your_igt.as_str(), igt_color),
+                ("SHARDS", values.your_shards.as_str(), config.value_color),
+                ("DEATHS", values.your_deaths.as_str(), config.value_color),
+            ],
+        ),
+        (
+            "TEAM",
+            team,
+            vec![
+                ("SHARDS", values.team_shards.as_str(), config.value_color),
+                ("CHECKS", values.team_checks.as_str(), config.value_color),
+            ],
+        ),
+    ];
+    for (title, [card_left, card_right], rows) in cards {
+        p.rect(
+            [card_left, cards_top],
+            [card_right, cards_top + card_height],
+            pack([0.0, 0.0, 0.0], 0.25),
+            pack(GOLD_LINE, 0.4),
+            CARD_ROUNDING * s,
+            1.0 * s.max(1.0),
+        );
+        let inner_left = card_left + CARD_PAD_X * s;
+        let inner_right = card_right - CARD_PAD_X * s;
+        let title_top = cards_top + CARD_PAD_Y * s;
+        p.spaced(CARD_TITLE_SIZE * s, [inner_left, title_top], MUTED, title);
+        let mut row_top = title_top + CARD_TITLE_SIZE * s * 1.3;
+        for (label, value, value_color) in rows {
+            let y = row_top + (row_height - ROW_SIZE * s) / 2.0;
+            p.row(
+                inner_left,
+                inner_right,
+                y,
+                label,
+                value,
+                config.label_color,
+                value_color,
+            );
+            row_top += row_height;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{format_igt, format_shards, pack};
+
+    #[test]
+    fn formats_igt_like_a_race_timer() {
+        assert_eq!(format_igt(0), "0:00:00");
+        assert_eq!(format_igt(4_290_999), "1:11:30");
+        assert_eq!(format_igt(36_000_000), "10:00:00");
+    }
+
+    #[test]
+    fn formats_team_shards_with_the_requirement() {
+        assert_eq!(format_shards(5, Some(8)), "5/8");
+        assert_eq!(format_shards(5, None), "5");
+    }
+
+    #[test]
+    fn packs_colours_the_way_imgui_expects() {
+        assert_eq!(pack([1.0, 0.0, 0.0], 1.0), 0xFF00_00FF);
+        assert_eq!(pack([0.0, 0.0, 1.0], 0.0), 0x00FF_0000);
+    }
+}

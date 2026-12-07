@@ -102,6 +102,39 @@ pub struct VictoryConfig {
     pub boss_id: Option<i32>,
 }
 
+/// `[torrent]` in overlay_config.toml: the Torrent icon, shown on chosen maps
+/// or during chosen boss fights. Every setting is explained in
+/// dist/overlay_config.toml; validated into `TorrentConfig` (config.rs).
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TorrentFileConfig {
+    pub icon: Option<String>,
+    pub maps: Option<Vec<String>>,
+    pub boss_entity_ids: Option<Vec<u32>>,
+    pub boss_npc_ids: Option<Vec<u32>>,
+    pub corner: Option<String>,
+    pub size: Option<f32>,
+    pub margin: Option<[f32; 2]>,
+    pub opacity: Option<f32>,
+    pub show_map_name: Option<bool>,
+    pub show_boss_ids: Option<bool>,
+}
+
+/// `[hud]` in overlay_config.toml: the scoreboard panel (seed name, status,
+/// YOU and TEAM cards). Validated into `HudConfig` (config.rs).
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HudFileConfig {
+    pub corner: Option<String>,
+    pub margin: Option<[f32; 2]>,
+    pub scale: Option<f32>,
+    pub logo: Option<String>,
+    pub panel_opacity: Option<f32>,
+    pub label_color: Option<[u8; 3]>,
+    pub value_color: Option<[u8; 3]>,
+    pub finished_color: Option<[u8; 3]>,
+}
+
 #[derive(Clone, Debug, Deserialize)]
 pub struct IgniteConfig {
     pub common: Option<Common>,
@@ -111,6 +144,8 @@ pub struct IgniteConfig {
     pub overlay: Option<Overlay>,
     pub timer: Option<TimerConfig>,
     pub victory: Option<VictoryConfig>,
+    pub torrent: Option<TorrentFileConfig>,
+    pub hud: Option<HudFileConfig>,
 }
 
 pub fn apply_style_config(imgui: &mut Context, cfg: &RuntimeConfig) {
@@ -201,10 +236,10 @@ pub fn apply_common_config(imgui: &mut Context, cfg: &RuntimeConfig) {
                 }]);
                 font_loaded = true;
                 font_used = format!("system charset font: {}", charset);
-                debug_log!("[absoloot_overlay] ✅ Loaded charset font '{}'", charset);
+                debug_log!("[hfam_overlay] ✅ Loaded charset font '{}'", charset);
             } else {
                 debug_log!(
-                    "[absoloot_overlay] ⚠ Charset font '{}' not found at {}",
+                    "[hfam_overlay] ⚠ Charset font '{}' not found at {}",
                     charset,
                     path
                 );
@@ -225,9 +260,9 @@ pub fn apply_common_config(imgui: &mut Context, cfg: &RuntimeConfig) {
             }]);
             font_loaded = true;
             font_used = path.to_string();
-            debug_log!("[absoloot_overlay] ✅ Loaded user font '{}'", path);
+            debug_log!("[hfam_overlay] ✅ Loaded user font '{}'", path);
         } else {
-            debug_log!("[absoloot_overlay] ⚠ Could not read font '{}'", path);
+            debug_log!("[hfam_overlay] ⚠ Could not read font '{}'", path);
         }
     }
 
@@ -240,7 +275,7 @@ pub fn apply_common_config(imgui: &mut Context, cfg: &RuntimeConfig) {
         }]);
         font_used = "EmbeddedFont".to_string();
         font_loaded = true;
-        debug_log!("[absoloot_overlay] ✅ Loaded embedded font");
+        debug_log!("[hfam_overlay] ✅ Loaded embedded font");
     }
 
     // --- 4️⃣ Final fallback: ImGui default font ---
@@ -252,11 +287,11 @@ pub fn apply_common_config(imgui: &mut Context, cfg: &RuntimeConfig) {
             }),
         }]);
         font_used = "ImGui Default".to_string();
-        debug_log!("[absoloot_overlay] ⚠ Fallback to ImGui default font");
+        debug_log!("[hfam_overlay] ⚠ Fallback to ImGui default font");
     }
 
     debug_log!(
-        "[absoloot_overlay] 🧩 Font configured: '{}' at {:.1}px; waiting for hudhook atlas upload",
+        "[hfam_overlay] 🧩 Font configured: '{}' at {:.1}px; waiting for hudhook atlas upload",
         font_used,
         font_size
     );

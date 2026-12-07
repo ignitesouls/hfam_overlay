@@ -1,4 +1,4 @@
-# Download the player-specific competition_config.toml from the Season 2 website.
+# Download your personal competition_config.toml from underworld.ignitesouls.io (Seeds tab).
 # Never share its assignment_token with another player.
 [competition]
 seed_name = "Absoloot Chaos Testing Seed"

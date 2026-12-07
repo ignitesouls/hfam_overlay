@@ -25,7 +25,7 @@ pub fn start_death_link_writer(
     rebound_seconds: u64,
 ) -> thread::JoinHandle<()> {
     thread::Builder::new()
-        .name("absoloot-death-link-writer".to_string())
+        .name("hfam-death-link-writer".to_string())
         .spawn(move || {
             let task_manager = match CSTaskImp::wait_for_instance(Duration::MAX) {
                 Ok(task_manager) => task_manager,

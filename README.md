@@ -1,6 +1,12 @@
-# Absoloot Overlay
+# HFaM Overlay
 
-This is an in-game overlay for ELDEN RING with the ability to track the following data:
+The in-game overlay for Hallowed Flame and Might, an
+[Ignite Underworld](https://underworld.ignitesouls.io) event. It is a fork of
+[absoloot_overlay](https://github.com/absolootChaos/absoloot_overlay) by Shura, which is
+itself a fork of [er_overlay](https://github.com/psiphicode/er_overlay) by psiphicode.
+Licensed under the GNU GPL v3 (see LICENSE), like both of them.
+
+It tracks the following data:
 
 1. Bosses Killed
 2. Total Bosses being tracked
@@ -52,11 +58,11 @@ boss_id = 19000800
 
 The former `[timer].freeze_on_boss_flag` setting has been removed. Configurations that still contain it are rejected; replace it with one of the `[victory]` modes above.
 
-## Absoloot Chaos competition telemetry
+## Competition telemetry
 
 Competition telemetry is optional. A player downloads their personal
-`competition_config.toml` from the Season 2 website and places it beside
-`absoloot_overlay.dll`. Do not copy `competition_config.example.toml` over it: the
+`competition_config.toml` from the Seeds tab on underworld.ignitesouls.io and places it beside
+`hfam_overlay.dll`. Do not copy `competition_config.example.toml` over it: the
 downloaded file contains the player's assigned seed, allowed event flags, and a
 secret assignment token.
 
@@ -95,7 +101,52 @@ If the competition file is missing, the normal standalone overlay continues to
 work. If Supabase cannot be reached, gameplay and the overlay continue; remote
 values remain at their last confirmed state.
 
+## The HUD
+
+A panel in the top-right corner (dark and see-through, gold edges):
+
+```
+[logo]  HFAM SEED 7
+        ● UNDERWORLD CONNECTED
+┌ YOU ──────────────┐ ┌ TEAM ──────────┐
+  IGT       1:11:30     SHARDS     5/8
+  SHARDS          3     CHECKS      57
+  DEATHS          4
+```
+
+- The status line says whether results are reaching the website: CONNECTED,
+  CONNECTING..., NOT CONNECTED, NO OVERLAY FILE or SETTINGS ERROR.
+- Team numbers come from the website, so they show `--` until it answers.
+  Team shards are "found / required by the seed".
+- Your IGT freezes and turns gold when you finish.
+
+Corner, size, logo, opacity and colours are in `[hud]` in `overlay_config.toml`.
+The logo is `data/logo.png`. The panel uses Archivo Black (`assets/fonts`,
+SIL Open Font License).
+
+## Torrent icon
+
+Some seeds enable Torrent where the game normally doesn't allow it. The
+`[torrent]` section of `overlay_config.toml` shows an icon in a screen corner
+while the player is on one of the listed maps, or during one of the listed boss
+fights:
+
+```toml
+[torrent]
+icon = "torrent.png"               # PNG in the data folder
+maps = ["m21", "m28_00"]           # map names, or the start of one
+boss_entity_ids = [2045440800]     # the arena's boss (kept by randomizers)
+boss_npc_ids = [21000010]          # the boss actually fought (NpcParam)
+corner = "bottom-right"
+show_map_name = false              # testing: shows the map you're on
+show_boss_ids = false              # testing: shows the boss fight's IDs
+```
+
+Everything except the picture file updates while the game is running.
+
 ### Credits
+- [Shura](https://github.com/absolootChaos/absoloot_overlay): absoloot_overlay, the competition scorecard and telemetry this overlay is built on
+- [psiphicode](https://github.com/psiphicode/er_overlay): er_overlay, the original overlay
 - [Sully-](https://github.com/Sully-): for showing me hudhook, sharing code examples, and helping me with debugging the overlay
 - [hudhook](https://github.com/veeenu/hudhook): a rust crate for creating in-game UI overlays, made by Andrea
 - [fromsoftware-rs](https://github.com/vswarte/fromsoftware-rs): a collection of rust crates for interacting with elden ring specifically, made by Vswarte
@@ -118,7 +169,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-release.
 Choose a different output folder with `-OutputPath`:
 
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-release.ps1 -OutputPath .\artifacts\absoloot_overlay
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-release.ps1 -OutputPath .\artifacts\hfam_overlay
 ```
 
 Add `-Zip` to create a distributable archive as well:
@@ -127,11 +178,11 @@ Add `-Zip` to create a distributable archive as well:
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-release.ps1 -Zip
 ```
 
-The script runs `cargo build --locked --release --target x86_64-pc-windows-msvc`. It copies every file and directory under `dist/` into the output folder, then adds the compiled `absoloot_overlay.dll`. The required packaged layout includes `overlay_config.toml`, the localized `data/` tree, and `absoloot_overlay.dll`.
+The script runs `cargo build --locked --release --target x86_64-pc-windows-msvc`. It copies every file and directory under `dist/` into the output folder, then adds the compiled `hfam_overlay.dll`. The required packaged layout includes `overlay_config.toml`, the localized `data/` tree, and `hfam_overlay.dll`.
 
-With `-Zip`, the script creates `absoloot_overlay-<version>-windows-x86_64.zip` beside the output folder. The version comes from the workspace package metadata. The ZIP contains the packaged files at its root, without an extra output-folder wrapper.
+With `-Zip`, the script creates `hfam_overlay-<version>-windows-x86_64.zip` beside the output folder. The version comes from the workspace package metadata. The ZIP contains the packaged files at its root, without an extra output-folder wrapper.
 
-Packaging uses a temporary staging folder and validates required files before replacing the output. An absent or empty output folder is accepted. A nonempty output folder is replaced only when its adjacent `<output>.absoloot_overlay-release-owner` marker exactly identifies it as output previously created by this script. The marker is not included in the package. The script refuses output folders that are reparse points, including junctions and symbolic links, and refuses to replace nonempty unowned folders. It also refuses to publish a ZIP over a directory, reparse point, or other non-ordinary archive path, and validates a temporary ZIP before publishing it.
+Packaging uses a temporary staging folder and validates required files before replacing the output. An absent or empty output folder is accepted. A nonempty output folder is replaced only when its adjacent `<output>.hfam_overlay-release-owner` marker exactly identifies it as output previously created by this script. The marker is not included in the package. The script refuses output folders that are reparse points, including junctions and symbolic links, and refuses to replace nonempty unowned folders. It also refuses to publish a ZIP over a directory, reparse point, or other non-ordinary archive path, and validates a temporary ZIP before publishing it.
 
 ## Licensing
 

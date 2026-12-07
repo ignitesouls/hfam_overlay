@@ -38,6 +38,13 @@ pub struct AppState {
     pub applied_event_delivery_ids: Vec<String>,
     pub pending_death_links: Vec<PendingDeathLink>,
     pub applied_death_link_delivery_ids: Vec<String>,
+    /// The map block the player is in (see er/location.rs). None while loading.
+    pub current_block_id: Option<i32>,
+    /// The boss fight in progress, if any (see er/location.rs).
+    pub boss_fight: Option<crate::er::location::BossFight>,
+    /// Whether the last upload to the website worked. None = not tried yet
+    /// (or no competition file). The HUD warns when this is Some(false).
+    pub site_connected: Option<bool>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -106,7 +113,7 @@ pub fn load_localized_boss_data(
     for path in candidates {
         if !path.exists() {
             debug_log!(
-                "[absoloot_overlay] ⚠ Boss data not found at '{}'",
+                "[hfam_overlay] ⚠ Boss data not found at '{}'",
                 path.display()
             );
             continue;
@@ -116,14 +123,14 @@ pub fn load_localized_boss_data(
             Ok(contents) => match serde_json::from_str::<BossRegions>(&contents) {
                 Ok(data) => {
                     debug_log!(
-                        "[absoloot_overlay] ✅ Loaded boss data from '{}'",
+                        "[hfam_overlay] ✅ Loaded boss data from '{}'",
                         path.display()
                     );
                     return Some(data);
                 }
                 Err(e) => {
                     debug_log!(
-                        "[absoloot_overlay] ❌ Failed to parse JSON '{}': {:?}",
+                        "[hfam_overlay] ❌ Failed to parse JSON '{}': {:?}",
                         path.display(),
                         e
                     );
@@ -131,7 +138,7 @@ pub fn load_localized_boss_data(
             },
             Err(e) => {
                 debug_log!(
-                    "[absoloot_overlay] ❌ Could not read '{}': {:?}",
+                    "[hfam_overlay] ❌ Could not read '{}': {:?}",
                     path.display(),
                     e
                 );
@@ -139,6 +146,6 @@ pub fn load_localized_boss_data(
         }
     }
 
-    debug_log!("[absoloot_overlay] ❌ No valid boss data file found");
+    debug_log!("[hfam_overlay] ❌ No valid boss data file found");
     None
 }

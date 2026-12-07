@@ -370,7 +370,7 @@ pub fn start_event_flag_writer(
     poll_ms: u64,
 ) -> thread::JoinHandle<()> {
     thread::Builder::new()
-        .name("absoloot-event-flag-writer".to_string())
+        .name("hfam-event-flag-writer".to_string())
         .spawn(move || {
             let task_manager = match CSTaskImp::wait_for_instance(Duration::MAX) {
                 Ok(task_manager) => task_manager,

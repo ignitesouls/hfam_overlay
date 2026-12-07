@@ -12,7 +12,12 @@ use crossbeam::channel::Sender;
 
 use crate::{
     debug_log,
-    er::{events::EventFlagCache, gamedata::read_game_data, inventory::try_get_key_item_quantity},
+    er::{
+        events::EventFlagCache,
+        gamedata::read_game_data,
+        inventory::try_get_key_item_quantity,
+        location::{BossFight, map_name, try_get_boss_fight, try_get_current_block_id},
+    },
     overlay::{
         competition::CompetitionSettings,
         config::{ConfigSnapshot, SharedConfig, VictoryCondition},
@@ -337,6 +342,8 @@ pub fn start_game_monitor(
         let mut next_flag_error_log = Instant::now();
         let mut last_unresolved_count = None;
         let mut next_telemetry = Instant::now();
+        let mut published_block: Option<i32> = None;
+        let mut published_boss_fight: Option<BossFight> = None;
         if let Ok(mut current_state) = state.write() {
             current_state.total_check_count = boss_flag_ids.len() as u32;
         }
@@ -349,7 +356,7 @@ pub fn start_game_monitor(
                     create_competition_flag_cache(&boss_flag_ids, &victory, competition.as_ref());
                 last_unresolved_count = None;
                 debug_log!(
-                    "[absoloot_overlay] Victory condition changed to {:?}",
+                    "[hfam_overlay] Victory condition changed to {:?}",
                     victory.condition()
                 );
             }
@@ -358,6 +365,31 @@ pub fn start_game_monitor(
             let mut completed_this_cycle = false;
             let game_data = read_game_data();
             let key_item_quantity = try_get_key_item_quantity(key_item_id);
+
+            // Where the player is, for the Torrent icon. Only written when it changes.
+            let current_block = try_get_current_block_id();
+            if current_block != published_block {
+                if let Some(block_id) = current_block {
+                    debug_log!("[location] Entered {}", map_name(block_id));
+                }
+                write_unpoisoned(&state).current_block_id = current_block;
+                published_block = current_block;
+            }
+
+            // The boss fight in progress, for the Torrent icon. Only written when it changes.
+            let boss_fight = try_get_boss_fight();
+            if boss_fight != published_boss_fight {
+                match boss_fight {
+                    Some(fight) => debug_log!(
+                        "[location] Boss fight started: entity {}, NPC {}",
+                        fight.entity_id,
+                        fight.npc_param_id
+                    ),
+                    None => debug_log!("[location] Boss fight ended"),
+                }
+                write_unpoisoned(&state).boss_fight = boss_fight;
+                published_boss_fight = boss_fight;
+            }
             let player_is_loaded = game_data.is_some() && key_item_quantity.is_some();
             let player_game_time = if player_is_loaded {
                 game_data.map(|snapshot| snapshot.play_time_ms)
@@ -432,7 +464,7 @@ pub fn start_game_monitor(
                                 );
                                 last_unresolved_count = None;
                                 debug_log!(
-                                    "[absoloot_overlay] Victory condition changed to {:?}",
+                                    "[hfam_overlay] Victory condition changed to {:?}",
                                     victory.condition()
                                 );
                             }
@@ -501,7 +533,7 @@ pub fn start_game_monitor(
             }
             if completed_this_cycle {
                 debug_log!(
-                    "[absoloot_overlay] Victory condition {:?} completed at {published_igt} ms",
+                    "[hfam_overlay] Victory condition {:?} completed at {published_igt} ms",
                     victory.condition()
                 );
             }
@@ -510,7 +542,7 @@ pub fn start_game_monitor(
                 thread::sleep(remaining);
             }
         }
-        debug_log!("[absoloot_overlay] Monitor thread exiting gracefully");
+        debug_log!("[hfam_overlay] Monitor thread exiting gracefully");
     })
 }
 
@@ -546,6 +578,8 @@ mod tests {
             overlay: None,
             timer: None,
             victory: None,
+            torrent: None,
+            hud: None,
         })
         .unwrap();
         runtime.victory = victory;

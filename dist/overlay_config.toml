@@ -34,22 +34,23 @@ toggle_full_mode="="
 click_action="-"
 
 [style]
-text_color=[238,249,253,255]
-check_mark_color=[53,214,180,230]
-bg_color=[3,6,11,235]
-border_color=[73,191,245,150]
-button_color=[73,191,245,150]
-button_hover_color=[53,214,180,180]
-button_press_color=[39,159,190,230]
-node_color=[7,16,26,190]
-node_hover_color=[73,191,245,145]
-node_press_color=[53,214,180,170]
-scroll_bg_color=[7,16,26,180]
-scroll_color=[73,191,245,160]
-scroll_hover_color=[53,214,180,180]
-scroll_press_color=[39,159,190,210]
+# Ignite Underworld colours (red, green, blue, opacity), matching the website.
+text_color=[233,229,217,255]
+check_mark_color=[201,167,92,230]
+bg_color=[17,19,15,235]
+border_color=[201,167,92,150]
+button_color=[49,53,43,200]
+button_hover_color=[201,167,92,150]
+button_press_color=[224,193,124,200]
+node_color=[27,30,24,190]
+node_hover_color=[201,167,92,120]
+node_press_color=[224,193,124,150]
+scroll_bg_color=[27,30,24,180]
+scroll_color=[201,167,92,160]
+scroll_hover_color=[224,193,124,180]
+scroll_press_color=[224,193,124,220]
 border_width=1
-rounding=10
+rounding=6
 panel_pos=[-10,10]
 panel_dim=[0.30, 0.92]
 
@@ -104,3 +105,57 @@ mode="None"
 # OneBoss example, Radagon and Elden Beast:
 # mode="OneBoss"
 # boss_id=19000800
+
+[hud]
+# The scoreboard panel: logo, seed name, connection status, then a YOU card
+# (IGT, shards, deaths) and a TEAM card (shards found/required, checks).
+# top-left, top-right, bottom-left or bottom-right
+corner="top-right"
+# Distance from the screen edges [sideways, up/down], in pixels on a 1080p
+# screen. [0,0] tucks the panel right into the corner.
+margin=[0,0]
+# 1.0 = normal size, 1.2 = 20% bigger.
+scale=1.0
+# The logo at the top left of the panel: a PNG in the `data` folder ("" = no logo).
+logo="logo.png"
+# How see-through the dark panel is: 0.0 = invisible, 1.0 = solid.
+panel_opacity=0.74
+# Colours as [red, green, blue], 0-255.
+label_color=[217,180,101]
+value_color=[244,240,230]
+# Your IGT turns this colour once you've finished.
+finished_color=[242,201,106]
+
+[torrent]
+# A Torrent icon in a corner of the screen while the player is on one of the
+# listed maps, OR while one of the listed boss fights is in progress.
+#
+# The picture: a PNG file in the `data` folder. Read once when the game starts
+# (restart the game after changing the file). Everything else updates live.
+icon="torrent.png"
+
+# Maps where Torrent is enabled. A shorter name covers more:
+#   "m21"          every m21_.. map
+#   "m21_01"       every m21_01_.. map
+#   "m21_01_00_00" exactly that map
+maps=[]
+
+# Boss fights where Torrent is enabled, by the boss's entity ID (the arena:
+# stays the same when enemies are randomized) or NPC ID (NpcParam: the boss
+# actually being fought). Either list matching is enough.
+boss_entity_ids=[]
+boss_npc_ids=[]
+
+# top-left, top-right, bottom-left or bottom-right
+corner="bottom-right"
+# Icon height, and distance from the screen edges [sideways, up/down], in
+# pixels on a 1080p screen.
+size=64
+margin=[24,24]
+# 1.0 = solid, 0.5 = half see-through
+opacity=1.0
+
+# Testing helpers, shown in the same corner (turn off before release):
+# the map you're on, and the IDs of the boss fight in progress.
+show_map_name=false
+show_boss_ids=false

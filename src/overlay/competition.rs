@@ -24,7 +24,7 @@ const TELEMETRY_QUEUE_CAPACITY: usize = 8;
 const DEFAULT_DEATH_LINK_REBOUND_SECONDS: u64 = 30;
 
 fn default_seed_name() -> String {
-    "Absoloot Chaos Seed".to_string()
+    "HFaM Seed".to_string()
 }
 
 fn default_death_link_rebound_seconds() -> u64 {
@@ -272,7 +272,7 @@ impl CompetitionRuntime {
         self.stop.store(false, Ordering::Release);
         let stop = self.stop.clone();
         self.worker = thread::Builder::new()
-            .name("absoloot-telemetry".to_string())
+            .name("hfam-telemetry".to_string())
             .spawn(move || upload_loop(settings, receiver, state, stop))
             .ok();
     }
@@ -430,7 +430,7 @@ fn upload_loop(
     let client = match Client::builder().timeout(REQUEST_TIMEOUT).build() {
         Ok(client) => client,
         Err(error) => {
-            debug_log!("[absoloot_telemetry] Could not create HTTP client: {error}");
+            debug_log!("[hfam_telemetry] Could not create HTTP client: {error}");
             return;
         }
     };
@@ -478,6 +478,7 @@ fn upload_loop(
             Ok(response) => {
                 last_error_log = None;
                 if let Ok(mut state) = state.write() {
+                    state.site_connected = Some(true);
                     state
                         .applied_event_delivery_ids
                         .retain(|delivery_id| !applied_event_delivery_ids.contains(delivery_id));
@@ -534,10 +535,13 @@ fn upload_loop(
                 }
             }
             Err(error) => {
+                if let Ok(mut state) = state.write() {
+                    state.site_connected = Some(false);
+                }
                 let should_log = last_error_log
                     .is_none_or(|logged_at| logged_at.elapsed() >= ERROR_LOG_INTERVAL);
                 if should_log {
-                    debug_log!("[absoloot_telemetry] Snapshot upload failed: {error}");
+                    debug_log!("[hfam_telemetry] Snapshot upload failed: {error}");
                     last_error_log = Some(Instant::now());
                 }
             }
