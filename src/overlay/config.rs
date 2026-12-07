@@ -234,7 +234,7 @@ fn validate_torrent(file: TorrentFileConfig) -> Result<TorrentConfig, String> {
 pub struct HudConfig {
     pub corner: ScreenCorner,
     /// Distance from the screen edges, [sideways, up/down], in 1080p pixels.
-    /// [0, 0] = tucked right into the corner.
+    /// [0, 0] = tucked right into the corner (the border then runs off-screen there).
     pub margin: [f32; 2],
     /// 1.0 = the designed size; 1.2 = 20% bigger.
     pub scale: f32,
@@ -256,7 +256,7 @@ impl Default for HudConfig {
     fn default() -> Self {
         Self {
             corner: ScreenCorner::TopRight,
-            margin: [0.0, 0.0],
+            margin: [12.0, 12.0],
             scale: 1.0,
             logo: Some("logo.png".to_string()),
             panel_opacity: 0.74,
@@ -610,7 +610,7 @@ mod tests {
 
         let defaults = parse_runtime("").expect("no hud section");
         assert_eq!(defaults.hud.corner, ScreenCorner::TopRight);
-        assert_eq!(defaults.hud.margin, [0.0, 0.0]);
+        assert_eq!(defaults.hud.margin, [12.0, 12.0]);
         assert_eq!(defaults.hud.logo.as_deref(), Some("logo.png"));
 
         let custom = parse_runtime(

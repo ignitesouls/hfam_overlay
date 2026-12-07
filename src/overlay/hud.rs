@@ -31,16 +31,20 @@ use crate::overlay::{config::HudConfig, icons::LoadedIcon, torrent::place_in_cor
 /// The HUD's font: Archivo Black, Latin letters only (SIL Open Font License,
 /// assets/fonts/OFL-ArchivoBlack.txt).
 pub const HUD_FONT: &[u8] = include_bytes!("../../assets/fonts/ArchivoBlack-HUD.ttf");
-/// The HUD font is rasterised at this size and drawn smaller, so it stays sharp up to 4K.
-pub const HUD_FONT_PIXELS: f32 = 64.0;
+/// The pixel sizes the HUD font is prepared at: the HUD's text sizes on 1080p,
+/// 1440p and 4K screens. Each piece of text is drawn from the closest one, so
+/// it's never shrunk or stretched much (which is what made it look pixelated).
+pub const HUD_FONT_SIZES: [f32; 14] = [
+    11.0, 12.0, 13.0, 15.0, 16.0, 18.0, 21.0, 22.0, 24.0, 28.0, 32.0, 36.0, 42.0, 48.0,
+];
 
 // ---- Layout, in 1080p pixels ----
 const PANEL_WIDTH: f32 = 470.0;
 const PANEL_ROUNDING: f32 = 10.0;
-const PAD_LEFT: f32 = 14.0;
-const PAD_TOP: f32 = 12.0;
-const PAD_RIGHT: f32 = 18.0;
-const PAD_BOTTOM: f32 = 12.0;
+const PAD_LEFT: f32 = 16.0;
+const PAD_TOP: f32 = 14.0;
+const PAD_RIGHT: f32 = 16.0;
+const PAD_BOTTOM: f32 = 16.0;
 const LOGO_SIZE: f32 = 58.0;
 const LOGO_GAP: f32 = 12.0;
 const SEED_SIZE: f32 = 21.0;
@@ -135,19 +139,36 @@ fn vec2(x: f32, y: f32) -> sys::ImVec2 {
 /// Draws with the HUD font at any size onto the foreground (on top of the game).
 struct Painter {
     draw_list: *mut sys::ImDrawList,
-    font: *mut sys::ImFont,
+    /// The HUD font at each prepared size: (size, ImGui's pointer to it).
+    fonts: Vec<(f32, *mut sys::ImFont)>,
     /// 1080p pixels -> real pixels.
     scale: f32,
 }
 
 impl Painter {
+    /// The prepared font closest to `size`, preferring one slightly bigger
+    /// (shrinking a little looks better than stretching).
+    fn font(&self, size: f32) -> *mut sys::ImFont {
+        let cost = |prepared: f32| {
+            if prepared >= size {
+                prepared - size
+            } else {
+                (size - prepared) * 2.0
+            }
+        };
+        self.fonts
+            .iter()
+            .min_by(|a, b| cost(a.0).total_cmp(&cost(b.0)))
+            .map_or(ptr::null_mut(), |&(_, font)| font)
+    }
+
     fn measure(&self, size: f32, text: &str) -> f32 {
         let mut out = vec2(0.0, 0.0);
         let range = text.as_bytes().as_ptr_range();
         unsafe {
             sys::ImFont_CalcTextSizeA(
                 &mut out,
-                self.font,
+                self.font(size),
                 size,
                 f32::MAX,
                 0.0,
@@ -164,9 +185,10 @@ impl Painter {
         unsafe {
             sys::ImDrawList_AddText_FontPtr(
                 self.draw_list,
-                self.font,
+                self.font(size),
                 size,
-                vec2(pos[0], pos[1]),
+                // Whole pixels: text placed between pixels looks blurry.
+                vec2(pos[0].round(), pos[1].round()),
                 color,
                 range.start.cast::<c_char>(),
                 range.end.cast::<c_char>(),
@@ -291,22 +313,28 @@ impl Painter {
 /// Draws the whole HUD. Call once per frame, after the overlay's windows.
 pub fn draw(
     ui: &Ui,
-    font: FontId,
+    fonts: &[(f32, FontId)],
     logo: Option<&LoadedIcon>,
     config: &HudConfig,
     values: &HudValues,
 ) {
-    // Borrow the HUD font just long enough to get ImGui's pointer to it; the
-    // font itself lives in the font atlas for as long as the overlay runs.
-    let font_ptr = {
-        let _font = ui.push_font(font);
-        unsafe { sys::igGetFont() }
-    };
+    // Borrow each HUD font just long enough to get ImGui's pointer to it; the
+    // fonts themselves live in the font atlas for as long as the overlay runs.
+    let fonts = fonts
+        .iter()
+        .map(|&(size, id)| {
+            let _font = ui.push_font(id);
+            (size, unsafe { sys::igGetFont() })
+        })
+        .collect::<Vec<_>>();
+    if fonts.is_empty() {
+        return;
+    }
     let display = ui.io().display_size;
     let s = (display[1] / 1080.0).max(0.1) * config.scale;
     let p = Painter {
         draw_list: unsafe { sys::igGetForegroundDrawList() },
-        font: font_ptr,
+        fonts,
         scale: s,
     };
 
@@ -358,7 +386,7 @@ pub fn draw(
         unsafe {
             sys::ImDrawList_AddImage(
                 p.draw_list,
-                icon.texture.id() as sys::ImTextureID,
+                icon.texture_for_height(logo_size).id() as sys::ImTextureID,
                 vec2(content_left, header_top),
                 vec2(content_left + logo_width, header_top + logo_size),
                 vec2(0.0, 0.0),

@@ -89,7 +89,11 @@ pub fn draw(
         let width = icon.width_for_height(icon_height);
         let [x, y] = place_in_corner(config.corner, display, [width, icon_height], margin);
         draw_list
-            .add_image(icon.texture, [x, y], [x + width, y + icon_height])
+            .add_image(
+                icon.texture_for_height(icon_height),
+                [x, y],
+                [x + width, y + icon_height],
+            )
             .col([1.0, 1.0, 1.0, config.opacity])
             .build();
     }

@@ -14,7 +14,7 @@ use crate::{
         competition::CompetitionRuntime,
         config::{ConfigManager, HudConfig, RuntimeConfig},
         data::{AppState, create_state},
-        hud::{self, HUD_FONT, HUD_FONT_PIXELS, HudStatus, HudValues, format_igt, format_shards},
+        hud::{self, HUD_FONT, HUD_FONT_SIZES, HudStatus, HudValues, format_igt, format_shards},
         icons::{LoadedIcon, load_png},
         input::InputController,
         layout::{
@@ -49,13 +49,13 @@ fn hud_status(
     }
 }
 
-/// The HUD font's ID. ImGui's `FontId` is a pointer, which Rust won't let
-/// cross threads by default; hudhook only hands the overlay to its render
-/// thread, and the ID is only ever used there, so it's safe to mark it Send.
-#[derive(Clone, Copy)]
-struct HudFont(FontId);
-unsafe impl Send for HudFont {}
-unsafe impl Sync for HudFont {}
+/// The HUD font at each size in HUD_FONT_SIZES. ImGui's `FontId` is a pointer,
+/// which Rust won't let cross threads by default; hudhook only hands the
+/// overlay to its render thread, and the IDs are only ever used there, so it's
+/// safe to mark them Send and Sync.
+struct HudFonts(Vec<(f32, FontId)>);
+unsafe impl Send for HudFonts {}
+unsafe impl Sync for HudFonts {}
 
 pub struct EROverlayUi {
     last_toggle_time: Instant,
@@ -81,7 +81,7 @@ pub struct EROverlayUi {
     /// Folder the DLL is in (the `data` folder with the pictures is inside it).
     dll_directory: PathBuf,
     /// The HUD's bold font (see overlay/hud.rs), once added to the font atlas.
-        hud_font: Option<HudFont>,
+    hud_fonts: Option<HudFonts>,
     /// The logo to the left of the HUD, once loaded.
     hud_logo: Option<LoadedIcon>,
     /// The Torrent icon, once loaded (see overlay/torrent.rs).
@@ -146,7 +146,7 @@ impl EROverlayUi {
             corrected_framebuffer_scale: None,
             competition_error,
             dll_directory,
-            hud_font: None,
+            hud_fonts: None,
             hud_logo: None,
             torrent_icon: None,
         }
@@ -258,11 +258,23 @@ impl ImguiRenderLoop for EROverlayUi {
         }
 
         // The HUD's bold font. Added after the main font, so the main font stays the default.
-        self.hud_font = Some(HudFont(imgui.fonts().add_font(&[FontSource::TtfData {
-            data: HUD_FONT,
-            size_pixels: HUD_FONT_PIXELS,
-            config: Some(FontConfig::default()),
-        }])));
+        // The HUD font, once per size it's drawn at (hud.rs picks the closest).
+        // Drawing each size from its own copy keeps small text sharp.
+        let hud_fonts = HUD_FONT_SIZES
+            .iter()
+            .map(|&size| {
+                let id = imgui.fonts().add_font(&[FontSource::TtfData {
+                    data: HUD_FONT,
+                    size_pixels: size,
+                    config: Some(FontConfig {
+                        pixel_snap_h: true,
+                        ..FontConfig::default()
+                    }),
+                }]);
+                (size, id)
+            })
+            .collect();
+        self.hud_fonts = Some(HudFonts(hud_fonts));
 
         let flag_ids = self.boss_panel.flag_ids();
         debug_log!("[hfam_overlay] Loaded {} boss flags", flag_ids.len());
@@ -377,7 +389,7 @@ impl ImguiRenderLoop for EROverlayUi {
             .config
             .as_deref()
             .map_or(&default_hud, |config| &config.hud);
-                if let Some(HudFont(font)) = self.hud_font {
+        if let Some(HudFonts(fonts)) = &self.hud_fonts {
             let values = {
                 let state = self.state.read().ok();
                 let state = state.as_deref();
@@ -420,7 +432,7 @@ impl ImguiRenderLoop for EROverlayUi {
                     team_checks: team(state.map(|state| state.team_unique_check_count.to_string())),
                 }
             };
-            hud::draw(ui, font, self.hud_logo.as_ref(), hud_config, &values);
+            hud::draw(ui, fonts, self.hud_logo.as_ref(), hud_config, &values);
 
             if !self.first_frame_logged {
                 debug_log!(

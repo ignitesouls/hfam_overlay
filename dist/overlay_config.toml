@@ -113,7 +113,7 @@ mode="None"
 corner="top-right"
 # Distance from the screen edges [sideways, up/down], in pixels on a 1080p
 # screen. [0,0] tucks the panel right into the corner.
-margin=[0,0]
+margin=[12,12]
 # 1.0 = normal size, 1.2 = 20% bigger.
 scale=1.0
 # The logo at the top left of the panel: a PNG in the `data` folder ("" = no logo).
