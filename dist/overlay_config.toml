@@ -28,8 +28,15 @@ charset=""
 language=""
 
 [input]
-# shortcut key to toggle full mode
+# Opens / closes the checks menu (it opens under the HUD).
 toggle_full_mode="="
+# Switches the checks menu between the CHECKS list and the SUMMARY (checks
+# left, where you found your shards and O Mother). Also opens the menu.
+# A combination works too, e.g. "CTRL+F2".
+toggle_summary="0"
+# Turns the faster game speed ([speed] below) on and off. No key by default:
+# put one here to use it, e.g. toggle_speed="F5".
+toggle_speed=""
 # shortcut key to trigger a mouse click
 click_action="-"
 
@@ -51,12 +58,14 @@ scroll_hover_color=[224,193,124,180]
 scroll_press_color=[224,193,124,220]
 border_width=1
 rounding=6
+# Not used by the HFaM checks menu (it sits under the HUD, in the HUD's panel).
 panel_pos=[-10,10]
 panel_dim=[0.30, 0.92]
 
 [boss]
-# data filename for boss list, which is located in `data/<language>` folder
-data_file="all_bosses.json"
+# The checks list (in the `data/<language>` folder): the checks menu, the
+# CHECKS card in offline mode, and what's sent to the website.
+data_file="2v2_dlc_checks.json"
 
 [overlay]
 # Optional fixed compact-mode width in pixels. Remove this setting to size the
@@ -112,8 +121,9 @@ mode="None"
 # top-left, top-right, bottom-left or bottom-right
 corner="top-right"
 # Distance from the screen edges [sideways, up/down], in pixels on a 1080p
-# screen. [0,0] tucks the panel right into the corner.
-margin=[12,12]
+# screen. [0,0] tucks the panel right into the corner (its border then runs
+# off-screen on those two sides).
+margin=[0,0]
 # 1.0 = normal size, 1.2 = 20% bigger.
 scale=1.0
 # The logo at the top left of the panel: a PNG in the `data` folder ("" = no logo).
@@ -159,3 +169,27 @@ opacity=1.0
 # the map you're on, and the IDs of the boss fight in progress.
 show_map_name=false
 show_boss_ids=false
+
+[summary]
+# How the checks summary knows you have O Mother. Use either one (0 = not used);
+# with neither, the summary says O Mother is NOT SET UP.
+#   o_mother_flag     an event flag that turns on when O Mother is picked up
+#   o_mother_item_id  a goods item ID that stays in your inventory once you have it
+# Changes work live; no restart needed.
+o_mother_flag=0
+o_mother_item_id=0
+# Finding an item's ID: set this to true (and console=true under [common]),
+# pick the item up, and the console prints "New item: goods ID ...".
+log_new_items=false
+
+[speed]
+# How fast [input] toggle_speed makes the game: 2.0 = twice as fast (0.1 to 10).
+# The HUD shows "2X SPEED" next to the status while it's on.
+multiplier=2.0
+# false = the speed key only works in practice seeds (no competition_config.toml).
+allow_in_races=false
+
+[penalty]
+# Added to your in-game time each time you quit out to the main menu and load
+# back in (0 = no penalty). The HUD shows "QUIT-OUT +0.5S" for a few seconds.
+quit_out_seconds=0.5

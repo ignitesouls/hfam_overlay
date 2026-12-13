@@ -1,3 +1,11 @@
+//! The overlay's keys, from `[input]` in overlay_config.toml:
+//!   toggle_full_mode  opens / closes the checks menu
+//!   toggle_summary    switches the checks menu between the list and the summary
+//!   toggle_speed      turns the faster game speed on/off (no key by default)
+//!   click_action      clicks the mouse where the cursor is
+//! A key can be a combination like "CTRL+F1": the last key is the one you
+//! press, the others are held.
+
 use std::time::{Duration, Instant};
 
 use imgui::{Context, Key, MouseButton, Ui};
@@ -6,14 +14,32 @@ use crate::overlay::{config::RuntimeConfig, style::parse_key_combo};
 
 pub struct InputController {
     toggle_full_mode: Option<Vec<Key>>,
+    toggle_summary: Option<Vec<Key>>,
+    toggle_speed: Option<Vec<Key>>,
     click_action: Option<Vec<Key>>,
     last_click_action: Instant,
+}
+
+/// True on the frame the combination is pressed: every key but the last held
+/// down, and the last one just pressed (holding it doesn't repeat).
+fn combo_pressed(ui: &Ui, keys: &[Key]) -> bool {
+    let Some((&last, held)) = keys.split_last() else {
+        return false;
+    };
+    held.iter().all(|&key| ui.is_key_down(key)) && ui.is_key_pressed_no_repeat(last)
+}
+
+/// A key setting turned into keys. A setting with no recognised key counts as unset.
+fn parse_setting(setting: Option<&str>) -> Option<Vec<Key>> {
+    setting.map(parse_key_combo).filter(|keys| !keys.is_empty())
 }
 
 impl InputController {
     pub fn new(config: Option<&RuntimeConfig>) -> Self {
         let mut controller = Self {
             toggle_full_mode: None,
+            toggle_summary: None,
+            toggle_speed: None,
             click_action: None,
             last_click_action: Instant::now(),
         };
@@ -22,12 +48,13 @@ impl InputController {
     }
 
     pub fn update_config(&mut self, config: Option<&RuntimeConfig>) {
-        self.toggle_full_mode = config
-            .and_then(|config| config.input.toggle_full_mode.as_deref())
-            .map(parse_key_combo);
-        self.click_action = config
-            .and_then(|config| config.input.click_action.as_deref())
-            .map(parse_key_combo);
+        let input = config.map(|config| &config.input);
+        self.toggle_full_mode =
+            parse_setting(input.and_then(|input| input.toggle_full_mode.as_deref()));
+        self.toggle_summary =
+            parse_setting(input.and_then(|input| input.toggle_summary.as_deref()));
+        self.toggle_speed = parse_setting(input.and_then(|input| input.toggle_speed.as_deref()));
+        self.click_action = parse_setting(input.and_then(|input| input.click_action.as_deref()));
     }
 
     pub fn before_render(&mut self, imgui: &mut Context, now: Instant) -> bool {
@@ -45,9 +72,24 @@ impl InputController {
         true
     }
 
+    /// The open / close key was pressed this frame.
     pub fn toggle_requested(&self, ui: &Ui) -> bool {
         self.toggle_full_mode
-            .as_ref()
-            .is_some_and(|keys| keys.iter().all(|&key| ui.is_key_pressed(key)))
+            .as_deref()
+            .is_some_and(|keys| combo_pressed(ui, keys))
+    }
+
+    /// The summary key was pressed this frame.
+    pub fn summary_requested(&self, ui: &Ui) -> bool {
+        self.toggle_summary
+            .as_deref()
+            .is_some_and(|keys| combo_pressed(ui, keys))
+    }
+
+    /// The game speed key was pressed this frame.
+    pub fn speed_requested(&self, ui: &Ui) -> bool {
+        self.toggle_speed
+            .as_deref()
+            .is_some_and(|keys| combo_pressed(ui, keys))
     }
 }

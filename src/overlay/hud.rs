@@ -40,9 +40,9 @@ pub const HUD_FONT_SIZES: [f32; 14] = [
 
 // ---- Layout, in 1080p pixels ----
 const PANEL_WIDTH: f32 = 470.0;
-const PANEL_ROUNDING: f32 = 10.0;
-const PAD_LEFT: f32 = 16.0;
-const PAD_TOP: f32 = 14.0;
+pub(crate) const PANEL_ROUNDING: f32 = 10.0;
+pub(crate) const PAD_LEFT: f32 = 16.0;
+pub(crate) const PAD_TOP: f32 = 14.0;
 const PAD_RIGHT: f32 = 16.0;
 const PAD_BOTTOM: f32 = 16.0;
 const LOGO_SIZE: f32 = 58.0;
@@ -56,13 +56,17 @@ const YOU_CARD_SHARE: f32 = 1.15 / 2.15;
 const CARD_PAD_X: f32 = 10.0;
 const CARD_PAD_Y: f32 = 6.0;
 const CARD_ROUNDING: f32 = 7.0;
-const CARD_TITLE_SIZE: f32 = 11.0;
-const ROW_SIZE: f32 = 18.0;
+pub(crate) const CARD_TITLE_SIZE: f32 = 11.0;
+pub(crate) const ROW_SIZE: f32 = 18.0;
 const ROW_HEIGHT: f32 = 21.0;
 
 // ---- Fixed colours (the configurable ones are in HudConfig) ----
-const MUTED: [f32; 3] = [0.553, 0.533, 0.482]; // #8d887b
-const GOLD_LINE: [f32; 3] = [0.788, 0.655, 0.361]; // #c9a75c
+pub(crate) const MUTED: [f32; 3] = [0.553, 0.533, 0.482]; // #8d887b
+pub(crate) const GOLD_LINE: [f32; 3] = [0.788, 0.655, 0.361]; // #c9a75c
+/// The dark panel behind the HUD (and the checks menu).
+pub(crate) const PANEL_FILL: [f32; 3] = [0.067, 0.075, 0.059]; // #11130f
+/// How strong the panel's gold border is.
+pub(crate) const PANEL_BORDER_ALPHA: f32 = 0.55;
 const GREEN: [f32; 3] = [0.624, 0.816, 0.541]; // #9fd08a
 const RED: [f32; 3] = [1.0, 0.541, 0.451]; // #ff8a73
 const AMBER: [f32; 3] = [0.910, 0.710, 0.290]; // #e8b54a
@@ -76,8 +80,10 @@ pub enum HudStatus {
     Connecting,
     /// The last upload failed.
     NotConnected,
-    /// There's no competition_config.toml (or it's broken).
-    NoOverlayFile,
+    /// No competition_config.toml: a practice/training seed, played offline.
+    Offline,
+    /// competition_config.toml is there but can't be used (details in the console).
+    OverlayFileProblem,
     /// overlay_config.toml has an error (details in the console).
     SettingsError,
 }
@@ -88,7 +94,8 @@ impl HudStatus {
             Self::Connected => ("UNDERWORLD CONNECTED", GREEN),
             Self::Connecting => ("CONNECTING...", MUTED),
             Self::NotConnected => ("NOT CONNECTED \u{b7} NOT UPLOADING", RED),
-            Self::NoOverlayFile => ("NO OVERLAY FILE \u{b7} SEE SEEDS TAB", AMBER),
+            Self::Offline => ("OFFLINE MODE", MUTED),
+            Self::OverlayFileProblem => ("OVERLAY FILE PROBLEM \u{b7} SEE CONSOLE", AMBER),
             Self::SettingsError => ("SETTINGS ERROR \u{b7} SEE CONSOLE", RED),
         }
     }
@@ -106,6 +113,16 @@ pub struct HudValues {
     /// "5/8": shards the team has found / shards the seed requires.
     pub team_shards: String,
     pub team_checks: String,
+    /// Offline mode: the right-hand card shows this seed's checks (done and
+    /// left, from the overlay's own check list) instead of the team.
+    pub offline: bool,
+    pub checks_done: String,
+    pub checks_left: String,
+    /// A short message that replaces the status line for a few seconds,
+    /// e.g. "QUIT-OUT +0.5S".
+    pub notice: Option<String>,
+    /// Added after the status line while something is on, e.g. "2X SPEED".
+    pub status_tag: Option<String>,
 }
 
 /// Always H:MM:SS, like a race timer: "0:04:09", "1:11:30", "10:00:00".
@@ -123,8 +140,65 @@ pub fn format_shards(found: u32, required: Option<u32>) -> String {
     }
 }
 
+/// 1080p pixels -> real pixels for the HUD: the screen height, times `[hud] scale`.
+pub fn hud_scale(display: [f32; 2], config: &HudConfig) -> f32 {
+    (display[1] / 1080.0).max(0.1) * config.scale
+}
+
+/// Height of one YOU / TEAM card, in real pixels.
+fn card_height(s: f32) -> f32 {
+    CARD_PAD_Y * s * 2.0 + CARD_TITLE_SIZE * s * 1.3 + ROW_HEIGHT * s * 3.0
+}
+
+/// Where the HUD panel is this frame: (top-left, bottom-right) in real pixels.
+/// The checks menu uses this to sit right under (or over) it.
+pub fn panel_rect(display: [f32; 2], config: &HudConfig) -> ([f32; 2], [f32; 2]) {
+    let s = hud_scale(display, config);
+    let width = PANEL_WIDTH * s;
+    let height = (PAD_TOP + LOGO_SIZE + CARDS_TOP_GAP + PAD_BOTTOM) * s + card_height(s);
+    let margin = [config.margin[0] * s, config.margin[1] * s];
+    let [left, top] = place_in_corner(config.corner, display, [width, height], margin);
+    ([left, top], [left + width, top + height])
+}
+
+/// A panel's drawn rectangle: where it touches a screen edge, that side is
+/// pushed `bleed` pixels off-screen so its border and rounded corner don't show.
+pub(crate) fn bleed_off_edges(
+    min: [f32; 2],
+    max: [f32; 2],
+    display: [f32; 2],
+    bleed: f32,
+) -> ([f32; 2], [f32; 2]) {
+    (
+        [
+            if min[0] <= 0.5 {
+                min[0] - bleed
+            } else {
+                min[0]
+            },
+            if min[1] <= 0.5 {
+                min[1] - bleed
+            } else {
+                min[1]
+            },
+        ],
+        [
+            if max[0] >= display[0] - 0.5 {
+                max[0] + bleed
+            } else {
+                max[0]
+            },
+            if max[1] >= display[1] - 0.5 {
+                max[1] + bleed
+            } else {
+                max[1]
+            },
+        ],
+    )
+}
+
 /// Packs a colour the way ImGui stores it (0xAABBGGRR).
-fn pack(color: [f32; 3], alpha: f32) -> u32 {
+pub(crate) fn pack(color: [f32; 3], alpha: f32) -> u32 {
     let channel = |value: f32| (value.clamp(0.0, 1.0) * 255.0).round() as u32;
     (channel(alpha) << 24)
         | (channel(color[2]) << 16)
@@ -136,8 +210,22 @@ fn vec2(x: f32, y: f32) -> sys::ImVec2 {
     sys::ImVec2 { x, y }
 }
 
-/// Draws with the HUD font at any size onto the foreground (on top of the game).
-struct Painter {
+/// Gets ImGui's pointer to each prepared HUD font, for a Painter. The fonts
+/// live in the font atlas for as long as the overlay runs; each is pushed just
+/// long enough to read its pointer.
+pub(crate) fn font_pointers(ui: &Ui, fonts: &[(f32, FontId)]) -> Vec<(f32, *mut sys::ImFont)> {
+    fonts
+        .iter()
+        .map(|&(size, id)| {
+            let _font = ui.push_font(id);
+            (size, unsafe { sys::igGetFont() })
+        })
+        .collect()
+}
+
+/// Draws with the HUD font at any size: onto the foreground (the HUD itself)
+/// or into a window (the checks menu's headings).
+pub(crate) struct Painter {
     draw_list: *mut sys::ImDrawList,
     /// The HUD font at each prepared size: (size, ImGui's pointer to it).
     fonts: Vec<(f32, *mut sys::ImFont)>,
@@ -146,6 +234,19 @@ struct Painter {
 }
 
 impl Painter {
+    /// A painter for `draw_list` (from igGetForegroundDrawList or igGetWindowDrawList).
+    pub(crate) fn new(
+        draw_list: *mut sys::ImDrawList,
+        fonts: Vec<(f32, *mut sys::ImFont)>,
+        scale: f32,
+    ) -> Self {
+        Self {
+            draw_list,
+            fonts,
+            scale,
+        }
+    }
+
     /// The prepared font closest to `size`, preferring one slightly bigger
     /// (shrinking a little looks better than stretching).
     fn font(&self, size: f32) -> *mut sys::ImFont {
@@ -162,7 +263,7 @@ impl Painter {
             .map_or(ptr::null_mut(), |&(_, font)| font)
     }
 
-    fn measure(&self, size: f32, text: &str) -> f32 {
+    pub(crate) fn measure(&self, size: f32, text: &str) -> f32 {
         let mut out = vec2(0.0, 0.0);
         let range = text.as_bytes().as_ptr_range();
         unsafe {
@@ -199,7 +300,7 @@ impl Painter {
     }
 
     /// Text with a soft one-pixel shadow underneath, for crisp edges on the panel.
-    fn text(&self, size: f32, pos: [f32; 2], color: [f32; 3], text: &str) {
+    pub(crate) fn text(&self, size: f32, pos: [f32; 2], color: [f32; 3], text: &str) {
         let shadow = self.scale.max(1.0);
         self.raw_text(
             size,
@@ -211,12 +312,12 @@ impl Painter {
     }
 
     /// Text whose right edge is at `right`.
-    fn text_right(&self, size: f32, right: f32, y: f32, color: [f32; 3], text: &str) {
+    pub(crate) fn text_right(&self, size: f32, right: f32, y: f32, color: [f32; 3], text: &str) {
         self.text(size, [right - self.measure(size, text), y], color, text);
     }
 
     /// Small letter-spaced caps, for the card titles ("YOU", "TEAM").
-    fn spaced(&self, size: f32, pos: [f32; 2], color: [f32; 3], text: &str) {
+    pub(crate) fn spaced(&self, size: f32, pos: [f32; 2], color: [f32; 3], text: &str) {
         let spacing = size * 0.14;
         let mut x = pos[0];
         for (start, letter) in text.char_indices() {
@@ -227,7 +328,7 @@ impl Painter {
     }
 
     /// `text`, shortened with "..." if it's wider than `max_width`.
-    fn fit(&self, size: f32, text: &str, max_width: f32) -> String {
+    pub(crate) fn fit(&self, size: f32, text: &str, max_width: f32) -> String {
         if self.measure(size, text) <= max_width {
             return text.to_string();
         }
@@ -242,7 +343,7 @@ impl Painter {
         String::new()
     }
 
-    fn rect(
+    pub(crate) fn rect(
         &self,
         min: [f32; 2],
         max: [f32; 2],
@@ -269,6 +370,20 @@ impl Painter {
                 rounding,
                 all,
                 thickness,
+            );
+        }
+    }
+
+    /// A plain filled rectangle (no border), e.g. a thin divider line.
+    pub(crate) fn fill(&self, min: [f32; 2], max: [f32; 2], color: u32) {
+        unsafe {
+            sys::ImDrawList_AddRectFilled(
+                self.draw_list,
+                vec2(min[0], min[1]),
+                vec2(max[0], max[1]),
+                color,
+                0.0,
+                0,
             );
         }
     }
@@ -318,59 +433,32 @@ pub fn draw(
     config: &HudConfig,
     values: &HudValues,
 ) {
-    // Borrow each HUD font just long enough to get ImGui's pointer to it; the
-    // fonts themselves live in the font atlas for as long as the overlay runs.
-    let fonts = fonts
-        .iter()
-        .map(|&(size, id)| {
-            let _font = ui.push_font(id);
-            (size, unsafe { sys::igGetFont() })
-        })
-        .collect::<Vec<_>>();
+    let fonts = font_pointers(ui, fonts);
     if fonts.is_empty() {
         return;
     }
     let display = ui.io().display_size;
-    let s = (display[1] / 1080.0).max(0.1) * config.scale;
-    let p = Painter {
-        draw_list: unsafe { sys::igGetForegroundDrawList() },
-        fonts,
-        scale: s,
-    };
+    let s = hud_scale(display, config);
+    let p = Painter::new(unsafe { sys::igGetForegroundDrawList() }, fonts, s);
 
     // ---- Panel size and place ----
     let row_height = ROW_HEIGHT * s;
-    let card_height = CARD_PAD_Y * s * 2.0 + CARD_TITLE_SIZE * s * 1.3 + row_height * 3.0;
-    let width = PANEL_WIDTH * s;
-    let height = (PAD_TOP + LOGO_SIZE + CARDS_TOP_GAP + PAD_BOTTOM) * s + card_height;
-    let margin = [config.margin[0] * s, config.margin[1] * s];
-    let [left, top] = place_in_corner(config.corner, display, [width, height], margin);
-    let (right, bottom) = (left + width, top + height);
+    let card_height = card_height(s);
+    let ([left, top], [right, bottom]) = panel_rect(display, config);
 
     // Where the panel touches a screen edge, push that side off-screen so its
     // border and rounded corner don't show there.
-    let bleed = PANEL_ROUNDING * s + 4.0;
-    let panel_min = [
-        if left <= 0.5 { left - bleed } else { left },
-        if top <= 0.5 { top - bleed } else { top },
-    ];
-    let panel_max = [
-        if right >= display[0] - 0.5 {
-            right + bleed
-        } else {
-            right
-        },
-        if bottom >= display[1] - 0.5 {
-            bottom + bleed
-        } else {
-            bottom
-        },
-    ];
+    let (panel_min, panel_max) = bleed_off_edges(
+        [left, top],
+        [right, bottom],
+        display,
+        PANEL_ROUNDING * s + 4.0,
+    );
     p.rect(
         panel_min,
         panel_max,
-        pack([0.067, 0.075, 0.059], config.panel_opacity),
-        pack(GOLD_LINE, 0.55),
+        pack(PANEL_FILL, config.panel_opacity),
+        pack(GOLD_LINE, PANEL_BORDER_ALPHA),
         PANEL_ROUNDING * s,
         2.0 * s,
     );
@@ -413,19 +501,30 @@ pub fn draw(
     );
 
     let status_y = seed_y + seed_size + 5.0 * s;
-    let (status_text, status_color) = values.status.text_and_color();
+    let (status_text, status_color) = match &values.notice {
+        Some(notice) => (notice.as_str(), AMBER),
+        None => values.status.text_and_color(),
+    };
     let dot_radius = 4.5 * s;
     p.dot(
         [text_left + dot_radius, status_y + status_size * 0.55],
         dot_radius,
         status_color,
     );
+    let status_left = text_left + dot_radius * 2.0 + 6.0 * s;
     p.text(
         status_size,
-        [text_left + dot_radius * 2.0 + 6.0 * s, status_y],
+        [status_left, status_y],
         status_color,
         status_text,
     );
+    // "· 2X SPEED" after the status, in amber, while it's on.
+    if let Some(tag) = &values.status_tag {
+        let tag_left = status_left + p.measure(status_size, status_text);
+        let room = content_right - tag_left;
+        let tag = p.fit(status_size, &format!(" \u{b7} {tag}"), room);
+        p.text(status_size, [tag_left, status_y], AMBER, &tag);
+    }
 
     // ---- The two cards ----
     let cards_top = header_top + logo_size + CARDS_TOP_GAP * s;
@@ -449,14 +548,25 @@ pub fn draw(
                 ("DEATHS", values.your_deaths.as_str(), config.value_color),
             ],
         ),
-        (
-            "TEAM",
-            team,
-            vec![
-                ("SHARDS", values.team_shards.as_str(), config.value_color),
-                ("CHECKS", values.team_checks.as_str(), config.value_color),
-            ],
-        ),
+        if values.offline {
+            (
+                "CHECKS",
+                team,
+                vec![
+                    ("DONE", values.checks_done.as_str(), config.value_color),
+                    ("LEFT", values.checks_left.as_str(), config.value_color),
+                ],
+            )
+        } else {
+            (
+                "TEAM",
+                team,
+                vec![
+                    ("SHARDS", values.team_shards.as_str(), config.value_color),
+                    ("CHECKS", values.team_checks.as_str(), config.value_color),
+                ],
+            )
+        },
     ];
     for (title, [card_left, card_right], rows) in cards {
         p.rect(
@@ -490,7 +600,8 @@ pub fn draw(
 
 #[cfg(test)]
 mod tests {
-    use super::{format_igt, format_shards, pack};
+    use super::{bleed_off_edges, format_igt, format_shards, pack, panel_rect};
+    use crate::overlay::config::{HudConfig, ScreenCorner};
 
     #[test]
     fn formats_igt_like_a_race_timer() {
@@ -503,6 +614,25 @@ mod tests {
     fn formats_team_shards_with_the_requirement() {
         assert_eq!(format_shards(5, Some(8)), "5/8");
         assert_eq!(format_shards(5, None), "5");
+    }
+
+    #[test]
+    fn panel_sits_in_its_corner() {
+        let config = HudConfig {
+            corner: ScreenCorner::TopRight,
+            margin: [0.0, 0.0],
+            ..HudConfig::default()
+        };
+        let ([left, top], [right, bottom]) = panel_rect([1920.0, 1080.0], &config);
+        assert_eq!((top, right), (0.0, 1920.0));
+        assert!(left > 1000.0 && bottom > 100.0 && bottom < 400.0);
+    }
+
+    #[test]
+    fn only_sides_touching_the_screen_edge_bleed_off() {
+        let (min, max) = bleed_off_edges([1450.0, 0.0], [1920.0, 230.0], [1920.0, 1080.0], 14.0);
+        assert_eq!(min, [1450.0, -14.0]);
+        assert_eq!(max, [1934.0, 230.0]);
     }
 
     #[test]

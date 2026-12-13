@@ -14,3 +14,6 @@ pub mod torrent;
 pub mod ui;
 pub mod victory;
 pub mod view_model;
+pub mod checks_menu;
+pub mod found;
+pub mod quit_out;

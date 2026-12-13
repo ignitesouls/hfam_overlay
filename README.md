@@ -115,7 +115,10 @@ A panel in the top-right corner (dark and see-through, gold edges):
 ```
 
 - The status line says whether results are reaching the website: CONNECTED,
-  CONNECTING..., NOT CONNECTED, NO OVERLAY FILE or SETTINGS ERROR.
+  CONNECTING..., NOT CONNECTED, OVERLAY FILE PROBLEM or SETTINGS ERROR.
+- **Offline mode:** with no `competition_config.toml` (practice and training
+  seeds), the status shows OFFLINE MODE and the right-hand card shows this
+  seed's CHECKS (done / left) from the `[boss] data_file` list instead of TEAM.
 - Team numbers come from the website, so they show `--` until it answers.
   Team shards are "found / required by the seed".
 - Your IGT freezes and turns gold when you finish.
@@ -123,6 +126,62 @@ A panel in the top-right corner (dark and see-through, gold edges):
 Corner, size, logo, opacity and colours are in `[hud]` in `overlay_config.toml`.
 The logo is `data/logo.png`. The panel uses Archivo Black (`assets/fonts`,
 SIL Open Font License).
+
+## Checks menu
+
+Press `=` (`[input] toggle_full_mode`) to open the checks menu. It opens right
+under the HUD (above it if the HUD is in a bottom corner), the same width, and
+never covers it. It grows to fit and scrolls if it reaches the screen edge.
+
+- **CHECKS view:** every check in the `[boss] data_file` list (for HFaM,
+  `data/engus/2v2_dlc_checks.json`), by region. Regions with checks left start
+  open; done checks are ticked and greyed out.
+- **SUMMARY view:** press `0` (`[input] toggle_summary`). It also opens the
+  menu straight onto the summary. It shows:
+  - checks left in each region, with their names;
+  - where you found each shard;
+  - where you found O Mother.
+
+How "where" works: the overlay credits each new shard (or O Mother) to the
+check you finished just before it (they normally land within a second of each
+other). A shard with no check finished in the last minute shows as "unknown
+spot". Shards you had before the overlay started are counted but can't be
+placed. The list is saved to `hfam_found.txt` next to the DLL, so restarting
+the game keeps it; it starts again for a different seed.
+
+O Mother needs to be set up once, in `[summary]`, with either:
+
+```toml
+[summary]
+o_mother_flag = 0      # an event flag that turns on when O Mother is picked up
+o_mother_item_id = 0   # or: a goods item ID that's in your inventory once you have it
+```
+
+Until one is set, the summary says O Mother is NOT SET UP.
+
+To find O Mother's item ID: set `log_new_items = true` under `[summary]` and
+`console = true` under `[common]`, then pick O Mother up in a test seed. The
+console prints `New item: goods ID ...`; put that number in `o_mother_item_id`.
+If nothing new appears (the game may turn the gesture straight into a gesture,
+not an item), use `o_mother_flag` instead, with the flag from the randomizer.
+
+## Game speed
+
+Put a key in `[input] toggle_speed` (there's none by default) to switch the
+game between normal speed and `[speed] multiplier` (2.0 = twice as fast). The
+HUD shows `2X SPEED` next to the status while it's on. It only works in
+practice seeds (no `competition_config.toml`) unless `[speed] allow_in_races =
+true`. Same game setting as EldenRingTool's game speed buttons.
+
+## Quit-out penalty
+
+Quitting to the main menu and loading back in adds `[penalty] quit_out_seconds`
+(0.5 by default, 0 = off) to your in-game time, and the HUD shows
+`QUIT-OUT +0.5S` for a few seconds. Same idea as SpeedFog Racing's quit-out
+penalty: a quit-out is spotted because the save's in-game time is slightly
+behind the running one when it loads again. Deaths, fast travel and other
+loads never trigger it, nor does loading a different save. No penalty after
+you've finished.
 
 ## Torrent icon
 

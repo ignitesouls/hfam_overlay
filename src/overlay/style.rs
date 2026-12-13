@@ -25,6 +25,10 @@ pub struct Input {
     pub unload: Option<String>,
     pub toggle_full_mode: Option<String>,
     pub click_action: Option<String>,
+    /// Switches the open checks menu between the list and the summary.
+    pub toggle_summary: Option<String>,
+    /// Turns the faster game speed (`[speed] multiplier`) on and off.
+    pub toggle_speed: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -135,6 +139,33 @@ pub struct HudFileConfig {
     pub finished_color: Option<[u8; 3]>,
 }
 
+/// `[summary]` in overlay_config.toml: how the checks summary knows you have
+/// O Mother. Validated into `SummaryConfig` (config.rs).
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SummaryFileConfig {
+    pub o_mother_flag: Option<i32>,
+    pub o_mother_item_id: Option<i32>,
+    pub log_new_items: Option<bool>,
+}
+
+/// `[speed]` in overlay_config.toml: the game speed key. Validated into
+/// `SpeedConfig` (config.rs).
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SpeedFileConfig {
+    pub multiplier: Option<f32>,
+    pub allow_in_races: Option<bool>,
+}
+
+/// `[penalty]` in overlay_config.toml: the quit-out time penalty. Validated
+/// into `PenaltyConfig` (config.rs).
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PenaltyFileConfig {
+    pub quit_out_seconds: Option<f32>,
+}
+
 #[derive(Clone, Debug, Deserialize)]
 pub struct IgniteConfig {
     pub common: Option<Common>,
@@ -146,6 +177,9 @@ pub struct IgniteConfig {
     pub victory: Option<VictoryConfig>,
     pub torrent: Option<TorrentFileConfig>,
     pub hud: Option<HudFileConfig>,
+    pub summary: Option<SummaryFileConfig>,
+    pub speed: Option<SpeedFileConfig>,
+    pub penalty: Option<PenaltyFileConfig>,
 }
 
 pub fn apply_style_config(imgui: &mut Context, cfg: &RuntimeConfig) {

@@ -14,14 +14,15 @@ use crate::{
     debug_log,
     er::{
         events::EventFlagCache,
-        gamedata::read_game_data,
-        inventory::try_get_key_item_quantity,
+        gamedata::{add_to_igt, read_game_data},
+        inventory::{try_get_goods, try_get_key_item_quantity},
         location::{BossFight, map_name, try_get_boss_fight, try_get_current_block_id},
     },
     overlay::{
         competition::CompetitionSettings,
         config::{ConfigSnapshot, SharedConfig, VictoryCondition},
         data::SharedState,
+        quit_out::QuitOutDetector,
         victory::VictoryTracker,
     },
 };
@@ -344,6 +345,16 @@ pub fn start_game_monitor(
         let mut next_telemetry = Instant::now();
         let mut published_block: Option<i32> = None;
         let mut published_boss_fight: Option<BossFight> = None;
+        // O Mother, for the checks summary: a one-flag cache for [summary] o_mother_flag.
+        let mut o_mother_flag_id: Option<i32> = None;
+        let mut o_mother_flags: Option<EventFlagCache> = None;
+        let mut o_mother_flag_value = false;
+        let mut published_o_mother: Option<bool> = None;
+        // [summary] log_new_items: the goods seen so far, checked once a second.
+        let mut known_goods: Option<HashSet<u32>> = None;
+        let mut next_goods_scan = Instant::now();
+        // [penalty]: spots quit-outs (overlay/quit_out.rs).
+        let mut quit_outs = QuitOutDetector::default();
         if let Ok(mut current_state) = state.write() {
             current_state.total_check_count = boss_flag_ids.len() as u32;
         }
@@ -391,6 +402,92 @@ pub fn start_game_monitor(
                 published_boss_fight = boss_fight;
             }
             let player_is_loaded = game_data.is_some() && key_item_quantity.is_some();
+
+            // [summary] and [penalty], read every cycle so changes work live.
+            let (summary, penalty) = read_unpoisoned(&config)
+                .config
+                .as_ref()
+                .map(|config| (config.summary, config.penalty))
+                .unwrap_or_default();
+
+            // Quit-out penalty: on the first reading after a quit-out (see
+            // overlay/quit_out.rs), add [penalty] quit_out_seconds to the IGT.
+            // Not after you've finished (your time is final by then).
+            let igt_while_loaded = game_data
+                .filter(|_| player_is_loaded)
+                .map(|snapshot| snapshot.play_time_ms);
+            if quit_outs.observe(igt_while_loaded) {
+                if penalty.quit_out_ms == 0 || victory.is_complete() {
+                    debug_log!("[penalty] Quit-out detected; no penalty (off, or finished)");
+                } else if let Some(new_igt) = add_to_igt(penalty.quit_out_ms) {
+                    quit_outs.penalty_added(new_igt);
+                    debug_log!(
+                        "[penalty] Quit-out detected: added {} ms, IGT now {new_igt} ms",
+                        penalty.quit_out_ms
+                    );
+                    write_unpoisoned(&state).last_quit_out_penalty =
+                        Some((Instant::now(), penalty.quit_out_ms));
+                } else {
+                    debug_log!("[penalty] Quit-out detected, but the IGT couldn't be written");
+                }
+            }
+
+            // Do you have O Mother? (for the checks summary, overlay/found.rs)
+            if summary.o_mother_flag != o_mother_flag_id {
+                o_mother_flag_id = summary.o_mother_flag;
+                o_mother_flags = o_mother_flag_id.map(|flag| EventFlagCache::new([flag]));
+                o_mother_flag_value = false;
+            }
+            let o_mother = if !summary.o_mother_set_up() {
+                None
+            } else if !player_is_loaded {
+                // Loading screen or main menu: keep the last answer.
+                published_o_mother
+            } else {
+                let by_item = summary
+                    .o_mother_item_id
+                    .and_then(try_get_key_item_quantity)
+                    .is_some_and(|quantity| quantity > 0);
+                // A failed read keeps the last value instead of flickering to "no".
+                if let (Some(flag), Some(cache)) = (o_mother_flag_id, o_mother_flags.as_mut())
+                    && let Ok(sample) = cache.sample(cycle_started)
+                    && let Some(&value) = sample.values.get(&flag)
+                {
+                    o_mother_flag_value = value;
+                }
+                Some(by_item || o_mother_flag_value)
+            };
+            if o_mother != published_o_mother {
+                debug_log!("[summary] O Mother owned: {o_mother:?}");
+                write_unpoisoned(&state).o_mother_owned = o_mother;
+                published_o_mother = o_mother;
+            }
+
+            // [summary] log_new_items: print each goods item as it arrives, so
+            // an item's ID can be found by picking it up (console needed).
+            if !summary.log_new_items {
+                known_goods = None;
+            } else if player_is_loaded && cycle_started >= next_goods_scan {
+                next_goods_scan = cycle_started + Duration::from_secs(1);
+                if let Some(goods) = try_get_goods() {
+                    match known_goods.as_mut() {
+                        None => {
+                            debug_log!(
+                                "[summary] Watching for new items ({} goods in the inventory now)",
+                                goods.len()
+                            );
+                            known_goods = Some(goods.iter().map(|&(id, _)| id).collect());
+                        }
+                        Some(known) => {
+                            for (id, quantity) in goods {
+                                if known.insert(id) {
+                                    debug_log!("[summary] New item: goods ID {id} (x{quantity})");
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             let player_game_time = if player_is_loaded {
                 game_data.map(|snapshot| snapshot.play_time_ms)
             } else {
@@ -580,6 +677,9 @@ mod tests {
             victory: None,
             torrent: None,
             hud: None,
+            summary: None,
+            speed: None,
+            penalty: None,
         })
         .unwrap();
         runtime.victory = victory;

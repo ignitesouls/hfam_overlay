@@ -3,3 +3,4 @@ pub mod events;
 pub mod gamedata;
 pub mod inventory;
 pub mod location;
+pub mod speed;

@@ -8,7 +8,8 @@ use std::{
 use crate::er::location::BossFight;
 use crate::er::location::block_parts;
 use crate::overlay::style::{
-    HudFileConfig, IgniteConfig, TimerMode, TorrentFileConfig, VictoryConfig, VictoryMode,
+    HudFileConfig, IgniteConfig, PenaltyFileConfig, SpeedFileConfig, SummaryFileConfig, TimerMode,
+    TorrentFileConfig, VictoryConfig, VictoryMode,
 };
 
 #[derive(Clone, Debug)]
@@ -22,6 +23,9 @@ pub struct RuntimeConfig {
     pub victory: VictoryCondition,
     pub torrent: TorrentConfig,
     pub hud: HudConfig,
+    pub summary: SummaryConfig,
+    pub speed: SpeedConfig,
+    pub penalty: PenaltyConfig,
 }
 
 #[derive(Clone, Debug)]
@@ -39,6 +43,10 @@ pub struct InputConfig {
     pub unload: Option<String>,
     pub toggle_full_mode: Option<String>,
     pub click_action: Option<String>,
+    /// Switches the open checks menu between the list and the summary.
+    pub toggle_summary: Option<String>,
+    /// Turns the faster game speed on and off. No key by default.
+    pub toggle_speed: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -256,7 +264,7 @@ impl Default for HudConfig {
     fn default() -> Self {
         Self {
             corner: ScreenCorner::TopRight,
-            margin: [12.0, 12.0],
+            margin: [0.0, 0.0],
             scale: 1.0,
             logo: Some("logo.png".to_string()),
             panel_opacity: 0.74,
@@ -294,6 +302,93 @@ fn validate_hud(file: HudFileConfig) -> Result<HudConfig, String> {
             .finished_color
             .map(rgb)
             .unwrap_or(defaults.finished_color),
+    })
+}
+
+/// The validated `[summary]` settings: how the overlay knows you have O Mother.
+/// Either is enough; with neither, the summary says O Mother isn't set up.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SummaryConfig {
+    /// An event flag that turns on when O Mother is picked up.
+    pub o_mother_flag: Option<i32>,
+    /// A goods item ID that's in your inventory once you have O Mother.
+    pub o_mother_item_id: Option<i32>,
+    /// Writes every new goods item to the console, to find an item's ID.
+    pub log_new_items: bool,
+}
+
+impl SummaryConfig {
+    pub fn o_mother_set_up(&self) -> bool {
+        self.o_mother_flag.is_some() || self.o_mother_item_id.is_some()
+    }
+}
+
+fn validate_summary(file: SummaryFileConfig) -> Result<SummaryConfig, String> {
+    // 0 (or leaving it out) means "not used".
+    let id = |value: Option<i32>, name: &str| match value {
+        None | Some(0) => Ok(None),
+        Some(id) if id > 0 => Ok(Some(id)),
+        Some(id) => Err(format!(
+            "[summary] {name} must be a positive number, got {id}"
+        )),
+    };
+    Ok(SummaryConfig {
+        o_mother_flag: id(file.o_mother_flag, "o_mother_flag")?,
+        o_mother_item_id: id(file.o_mother_item_id, "o_mother_item_id")?,
+        log_new_items: file.log_new_items.unwrap_or(false),
+    })
+}
+
+/// The validated `[speed]` settings: what `[input] toggle_speed` switches to.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SpeedConfig {
+    /// The faster speed: 2.0 = twice as fast.
+    pub multiplier: f32,
+    /// False = the key only works without an overlay file (practice seeds).
+    pub allow_in_races: bool,
+}
+
+impl Default for SpeedConfig {
+    fn default() -> Self {
+        Self {
+            multiplier: 2.0,
+            allow_in_races: false,
+        }
+    }
+}
+
+fn validate_speed(file: SpeedFileConfig) -> Result<SpeedConfig, String> {
+    let defaults = SpeedConfig::default();
+    let multiplier = file.multiplier.unwrap_or(defaults.multiplier);
+    if !multiplier.is_finite() {
+        return Err("[speed] multiplier must be a number".to_string());
+    }
+    Ok(SpeedConfig {
+        multiplier: multiplier.clamp(0.1, 10.0),
+        allow_in_races: file.allow_in_races.unwrap_or(defaults.allow_in_races),
+    })
+}
+
+/// The validated `[penalty]` settings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PenaltyConfig {
+    /// Added to your in-game time for each quit-out. 0 = no penalty.
+    pub quit_out_ms: u32,
+}
+
+impl Default for PenaltyConfig {
+    fn default() -> Self {
+        Self { quit_out_ms: 500 }
+    }
+}
+
+fn validate_penalty(file: PenaltyFileConfig) -> Result<PenaltyConfig, String> {
+    let seconds = file.quit_out_seconds.unwrap_or(0.5);
+    if !seconds.is_finite() {
+        return Err("[penalty] quit_out_seconds must be a number".to_string());
+    }
+    Ok(PenaltyConfig {
+        quit_out_ms: (seconds.clamp(0.0, 60.0) * 1000.0).round() as u32,
     })
 }
 
@@ -399,6 +494,9 @@ impl TryFrom<IgniteConfig> for RuntimeConfig {
         let victory = validate_victory(file.victory.unwrap_or_default())?;
         let torrent = validate_torrent(file.torrent.unwrap_or_default())?;
         let hud = validate_hud(file.hud.unwrap_or_default())?;
+        let summary = validate_summary(file.summary.unwrap_or_default())?;
+        let speed = validate_speed(file.speed.unwrap_or_default())?;
+        let penalty = validate_penalty(file.penalty.unwrap_or_default())?;
         Ok(Self {
             common: CommonConfig {
                 console: common.console.unwrap_or(false),
@@ -412,6 +510,8 @@ impl TryFrom<IgniteConfig> for RuntimeConfig {
                 unload: input.unload,
                 toggle_full_mode: input.toggle_full_mode,
                 click_action: input.click_action,
+                toggle_summary: input.toggle_summary,
+                toggle_speed: input.toggle_speed,
             },
             style: StyleConfig {
                 text_color: style.text_color.unwrap_or([255, 255, 255, 250]),
@@ -463,6 +563,9 @@ impl TryFrom<IgniteConfig> for RuntimeConfig {
             victory,
             torrent,
             hud,
+            summary,
+            speed,
+            penalty,
         })
     }
 }
@@ -610,7 +713,7 @@ mod tests {
 
         let defaults = parse_runtime("").expect("no hud section");
         assert_eq!(defaults.hud.corner, ScreenCorner::TopRight);
-        assert_eq!(defaults.hud.margin, [12.0, 12.0]);
+        assert_eq!(defaults.hud.margin, [0.0, 0.0]);
         assert_eq!(defaults.hud.logo.as_deref(), Some("logo.png"));
 
         let custom = parse_runtime(
@@ -626,6 +729,51 @@ mod tests {
 
         assert!(parse_runtime("[hud]\ncorner = \"middle\"").is_err());
         assert!(parse_runtime("[hud]\nposition = [0, 0]").is_err());
+    }
+
+    #[test]
+    fn parses_the_summary_section() {
+        let none = parse_runtime("").expect("no summary section");
+        assert!(!none.summary.o_mother_set_up());
+        assert_eq!(none.input.toggle_summary, None);
+
+        let flag = parse_runtime("[summary]\no_mother_flag = 2049430500\no_mother_item_id = 0")
+            .expect("summary with a flag");
+        assert_eq!(flag.summary.o_mother_flag, Some(2049430500));
+        assert_eq!(flag.summary.o_mother_item_id, None);
+        assert!(flag.summary.o_mother_set_up());
+
+        let keys = parse_runtime("[input]\ntoggle_summary = \"0\"").expect("summary key");
+        assert_eq!(keys.input.toggle_summary.as_deref(), Some("0"));
+
+        let logging = parse_runtime("[summary]\nlog_new_items = true").expect("item logging");
+        assert!(logging.summary.log_new_items);
+        assert!(!logging.summary.o_mother_set_up());
+
+        assert!(parse_runtime("[summary]\no_mother_flag = -5").is_err());
+        assert!(parse_runtime("[summary]\nmother = 1").is_err());
+    }
+
+    #[test]
+    fn parses_speed_and_penalty() {
+        let defaults = parse_runtime("").expect("defaults");
+        assert_eq!(defaults.input.toggle_speed, None);
+        assert_eq!(defaults.speed.multiplier, 2.0);
+        assert!(!defaults.speed.allow_in_races);
+        assert_eq!(defaults.penalty.quit_out_ms, 500);
+
+        let custom = parse_runtime(
+            "[input]\ntoggle_speed = \"F5\"\n[speed]\nmultiplier = 50\nallow_in_races = true\n[penalty]\nquit_out_seconds = 2",
+        )
+        .expect("custom");
+        assert_eq!(custom.input.toggle_speed.as_deref(), Some("F5"));
+        assert_eq!(custom.speed.multiplier, 10.0);
+        assert!(custom.speed.allow_in_races);
+        assert_eq!(custom.penalty.quit_out_ms, 2000);
+
+        let off = parse_runtime("[penalty]\nquit_out_seconds = 0").expect("no penalty");
+        assert_eq!(off.penalty.quit_out_ms, 0);
+        assert!(parse_runtime("[speed]\nturbo = true").is_err());
     }
 
     #[test]

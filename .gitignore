@@ -6,3 +6,6 @@ docs
 /build-release-test
 /er-overlay-*-windows-x86_64.zip
 /*.er-overlay-release-owner
+/hfam_overlay-*-windows-x86_64.zip
+/*.hfam_overlay-release-owner
+hfam_found.txt

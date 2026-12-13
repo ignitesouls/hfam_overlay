@@ -1,30 +1,32 @@
 use std::{
+    collections::HashMap,
     path::PathBuf,
     sync::{Arc, RwLock},
     time::{Duration, Instant},
 };
 
 use hudhook::ImguiRenderLoop;
-use imgui::{FontConfig, FontId, FontSource, Ui};
+use imgui::{FontConfig, FontId, FontSource};
 
 use crate::{
     RENDERER_INITIALIZED, debug_log,
+    er::speed::{try_get_game_speed, try_set_game_speed},
     overlay::{
         boss_panel::BossPanel,
+        checks_menu::{ChecksMenu, MenuData, MenuView},
         competition::CompetitionRuntime,
         config::{ConfigManager, HudConfig, RuntimeConfig},
         data::{AppState, create_state},
+        found::{FoundTracker, Observation},
+        game_monitor::is_great_rune_flag,
         hud::{self, HUD_FONT, HUD_FONT_SIZES, HudStatus, HudValues, format_igt, format_shards},
         icons::{LoadedIcon, load_png},
         input::InputController,
-        layout::{
-            OverlayLayout, header_clicked, normalize_swap_chain_framebuffer_scale,
-            render_centered_line,
-        },
+        layout::normalize_swap_chain_framebuffer_scale,
+        quit_out::format_penalty,
         runtime::OverlayRuntime,
         style::{apply_common_config, apply_runtime_font_scale, apply_style_config},
         torrent,
-        view_model::OverlayViewModel,
     },
     util::{debug::attach_console, introspection::get_dll_directory},
 };
@@ -38,14 +40,29 @@ fn hud_status(
 ) -> HudStatus {
     if config_error {
         HudStatus::SettingsError
-    } else if competition_error || !has_competition {
-        HudStatus::NoOverlayFile
+    } else if competition_error {
+        HudStatus::OverlayFileProblem
+    } else if !has_competition {
+        // No overlay file at all: a practice seed. Nothing is wrong.
+        HudStatus::Offline
     } else {
         match site_connected {
             Some(true) => HudStatus::Connected,
             Some(false) => HudStatus::NotConnected,
             None => HudStatus::Connecting,
         }
+    }
+}
+
+/// How long a notice (quit-out penalty, speed key refused) replaces the HUD's status line.
+const NOTICE_TIME: Duration = Duration::from_secs(5);
+
+/// "2X SPEED", "1.5X SPEED".
+fn speed_tag(multiplier: f32) -> String {
+    if multiplier.fract() == 0.0 {
+        format!("{}X SPEED", multiplier as u32)
+    } else {
+        format!("{multiplier:.1}X SPEED")
     }
 }
 
@@ -58,8 +75,17 @@ unsafe impl Send for HudFonts {}
 unsafe impl Sync for HudFonts {}
 
 pub struct EROverlayUi {
-    last_toggle_time: Instant,
+    /// Whether the checks menu is open (the `[input] toggle_full_mode` key).
     full_mode: bool,
+    /// The checks menu under the HUD (overlay/checks_menu.rs).
+    checks_menu: ChecksMenu,
+    /// Where shards and O Mother were found (overlay/found.rs).
+    found: FoundTracker,
+    /// Whether the faster game speed is on (`[input] toggle_speed`).
+    speed_on: bool,
+    /// A message for the HUD's status line from here (e.g. the speed key was
+    /// refused), and when it was set.
+    notice: Option<(Instant, String)>,
 
     config: Option<Arc<RuntimeConfig>>,
     config_error: Option<String>,
@@ -121,7 +147,20 @@ impl EROverlayUi {
 
         let input = InputController::new(config.as_deref());
         let boss_panel = BossPanel::load(&dll_directory, config.as_deref());
+        let checks_menu = ChecksMenu::new(boss_panel.regions());
         let (competition, competition_error) = CompetitionRuntime::load(&dll_directory);
+        // The found-list belongs to one seed: the website's seed ID when there's
+        // an overlay file, otherwise the checks list (offline/practice seeds).
+        let found_key = match competition.settings() {
+            Some(settings) => format!("seed:{}", settings.seed_id),
+            None => format!(
+                "offline:{}",
+                config
+                    .as_ref()
+                    .map_or("bosses.json", |config| config.boss.data_file.as_str())
+            ),
+        };
+        let found = FoundTracker::load(&dll_directory, &found_key);
         if let Some(error) = &competition_error {
             debug_log!("[hfam_telemetry] Competition configuration unavailable: {error}");
         } else if competition.settings().is_some() {
@@ -129,8 +168,11 @@ impl EROverlayUi {
         }
         debug_log!("[hfam_overlay] UI state constructed successfully");
         Self {
-            last_toggle_time: Instant::now(),
             full_mode: false,
+            checks_menu,
+            found,
+            speed_on: false,
+            notice: None,
             config,
             config_error,
             config_manager,
@@ -149,44 +191,6 @@ impl EROverlayUi {
             hud_fonts: None,
             hud_logo: None,
             torrent_icon: None,
-        }
-    }
-
-    fn render_open(&mut self, ui: &Ui, model: &OverlayViewModel) {
-        // With an overlay file, the HUD already shows the numbers; without one,
-        // show the standalone lines (IGT, deaths...) above the boss list.
-        if model.competition.is_none() {
-            if let Some(title) = model.title {
-                render_centered_line(ui, title);
-            }
-            for line in &model.lines {
-                ui.text(line);
-            }
-        }
-
-        // Only the top title strip collapses the expanded overlay. The old
-        // estimated full-scorecard height extended into the first boss-region
-        // row, so clicking that row could collapse the window instead.
-        let header_h = ui.text_line_height_with_spacing() + 8.0;
-        if header_clicked(ui, header_h) {
-            let now = Instant::now();
-            if now.duration_since(self.last_toggle_time) > Duration::from_millis(300) {
-                self.full_mode = false;
-                self.last_toggle_time = now;
-                debug_log!("[hfam_overlay] Clicked header - collapsing overlay");
-            }
-        }
-
-        let avail = ui.content_region_avail();
-        let child = ui
-            .child_window("BossListRegion")
-            .size(avail)
-            .border(false)
-            .begin();
-
-        if let Some(child_token) = child {
-            self.boss_panel.render(ui, &self.state);
-            child_token.end();
         }
     }
 
@@ -313,82 +317,128 @@ impl ImguiRenderLoop for EROverlayUi {
             self.corrected_framebuffer_scale = corrected_scale;
         }
 
+        // ---- Keys: open/close the checks menu, switch list <-> summary ----
         if self.input.toggle_requested(ui) {
             self.full_mode = !self.full_mode;
-            debug_log!("[hfam_overlay] full_mode toggled -> {}", self.full_mode);
+            debug_log!("[hfam_overlay] Checks menu open -> {}", self.full_mode);
+        }
+        if self.input.summary_requested(ui) {
+            if self.full_mode {
+                self.checks_menu.view = match self.checks_menu.view {
+                    MenuView::Checks => MenuView::Summary,
+                    MenuView::Summary => MenuView::Checks,
+                };
+            } else {
+                // The summary key also opens the menu, straight onto the summary.
+                self.full_mode = true;
+                self.checks_menu.view = MenuView::Summary;
+            }
+            debug_log!(
+                "[hfam_overlay] Checks menu view -> {:?}",
+                self.checks_menu.view
+            );
+        }
+
+        // ---- Game speed ([input] toggle_speed, [speed]) ----
+        let speed = self
+            .config
+            .as_deref()
+            .map(|config| config.speed)
+            .unwrap_or_default();
+        // Without allow_in_races, only practice seeds (no overlay file) may speed up.
+        let speed_allowed = speed.allow_in_races || self.competition.settings().is_none();
+        if self.input.speed_requested(ui) {
+            if speed_allowed {
+                self.speed_on = !self.speed_on;
+                if !self.speed_on {
+                    try_set_game_speed(1.0);
+                }
+                debug_log!("[speed] Faster game speed on -> {}", self.speed_on);
+            } else {
+                self.notice = Some((Instant::now(), "SPEED KEY IS OFF IN RACES".to_string()));
+                debug_log!("[speed] Refused: races need [speed] allow_in_races = true");
+            }
+        }
+        if self.speed_on && !speed_allowed {
+            // The settings changed while it was on.
+            self.speed_on = false;
+            try_set_game_speed(1.0);
+        }
+        if self.speed_on
+            && try_get_game_speed()
+                .is_some_and(|current| (current - speed.multiplier).abs() > 0.001)
+        {
+            // Keep it applied (loads can reset it) and follow multiplier changes.
+            try_set_game_speed(speed.multiplier);
         }
 
         let io = ui.io();
         let display = [io.display_size[0], io.display_size[1]];
-        let model = {
-            let state = self.state.read().ok();
-            let in_game_time = self.igt.read().map(|value| *value).unwrap_or(0);
-            let timer = self
-                .config
-                .as_ref()
-                .map(|config| config.timer)
-                .unwrap_or_default();
-            let template = self
-                .config
-                .as_ref()
-                .map(|config| config.overlay.display_text.as_str());
-            if let Some(settings) = self.competition.settings() {
-                OverlayViewModel::build_with_competition(
-                    state.as_deref(),
-                    in_game_time,
-                    timer,
-                    template,
-                    settings,
-                )
-            } else {
-                OverlayViewModel::build(state.as_deref(), in_game_time, timer, template)
-            }
-        };
-
-        let layout = OverlayLayout::from_config(self.config.as_deref());
-        let ([x, y], [width, height]) = layout.expanded_rect(display);
-
-        if self.full_mode {
-            ui.window("hfam_overlay")
-                .position([x, y], imgui::Condition::Always)
-                .size([width, height], imgui::Condition::Always)
-                .flags(
-                    imgui::WindowFlags::NO_TITLE_BAR
-                        | imgui::WindowFlags::NO_RESIZE
-                        | imgui::WindowFlags::NO_MOVE,
-                )
-                .build(|| {
-                    if let Some(error) = &self.config_error {
-                        let _color =
-                            ui.push_style_color(imgui::StyleColor::Text, [1.0, 0.2, 0.2, 1.0]);
-                        ui.text("Failed to load config:");
-                        ui.text_wrapped(error);
-                        return;
-                    }
-                    self.render_open(ui, &model);
-                });
-
-            if !self.first_frame_logged {
-                debug_log!(
-                    "[hfam_overlay] ✅ First overlay frame built: mode=expanded, display={:.0}x{:.0}, window_pos=({:.0}, {:.0}), window_size={:.0}x{:.0}",
-                    display[0],
-                    display[1],
-                    x,
-                    y,
-                    width,
-                    height
-                );
-                self.first_frame_logged = true;
-            }
-        }
-
-        // The HUD: the scoreboard panel (see overlay/hud.rs).
-        // It still shows (with default settings and "SETTINGS ERROR") if overlay_config.toml is broken.
         let default_hud = HudConfig::default();
         let hud_config = self
             .config
             .as_deref()
             .map_or(&default_hud, |config| &config.hud);
+
+        // ---- Where shards and O Mother were found (every frame, menu open or not) ----
+        {
+            let state = self.state.read().ok();
+            if let Some(state) = state.as_deref() {
+                let checks = state
+                    .event_flags
+                    .iter()
+                    .filter(|(flag, _)| !is_great_rune_flag(**flag))
+                    .map(|(&flag, &done)| (flag, done))
+                    .collect::<HashMap<_, _>>();
+                let igt_ms = self.igt.read().map(|value| u64::from(*value)).unwrap_or(0);
+                self.found.observe(
+                    Instant::now(),
+                    &Observation {
+                        flags: &checks,
+                        shards: state.key_item_quantity,
+                        o_mother: state.o_mother_owned,
+                        igt_ms,
+                    },
+                );
+            }
+        }
+
+        // ---- The checks menu, under the HUD ----
+        if self.full_mode
+            && let Some(HudFonts(fonts)) = &self.hud_fonts
+        {
+            let state = self.state.read().ok();
+            let no_flags = HashMap::new();
+            let input = self.config.as_deref().map(|config| &config.input);
+            let data = MenuData {
+                regions: self.boss_panel.regions(),
+                flags: state
+                    .as_deref()
+                    .map_or(&no_flags, |state| &state.event_flags),
+                shards_held: state.as_deref().map_or(0, |state| state.key_item_quantity),
+                found_shards: self.found.shards(),
+                o_mother_found: self.found.o_mother(),
+                o_mother_set_up: self
+                    .config
+                    .as_deref()
+                    .is_some_and(|config| config.summary.o_mother_set_up()),
+                close_key: input.and_then(|input| input.toggle_full_mode.as_deref()),
+                summary_key: input.and_then(|input| input.toggle_summary.as_deref()),
+                config_error: self.config_error.as_deref(),
+            };
+            self.checks_menu.draw(ui, fonts, hud_config, &data);
+
+            if !self.first_frame_logged {
+                debug_log!(
+                    "[hfam_overlay] ✅ First checks menu frame drawn: display={:.0}x{:.0}",
+                    display[0],
+                    display[1]
+                );
+            }
+        }
+
+        // The HUD: the scoreboard panel (see overlay/hud.rs).
+        // It still shows (with default settings and "SETTINGS ERROR") if overlay_config.toml is broken.
         if let Some(HudFonts(fonts)) = &self.hud_fonts {
             let values = {
                 let state = self.state.read().ok();
@@ -397,6 +447,18 @@ impl ImguiRenderLoop for EROverlayUi {
                 let finish = state.and_then(|state| state.player_finish_igt_ms);
                 let settings = self.competition.settings();
                 let site_connected = state.and_then(|state| state.site_connected);
+                // This seed's checks, from the overlay's own check list ([boss] data_file).
+                let (checks_done, checks_total) = state.map_or((0, 0), |state| {
+                    let checks = state
+                        .event_flags
+                        .iter()
+                        .filter(|(flag, _)| !is_great_rune_flag(**flag));
+                    let (done, total) = checks
+                        .fold((0usize, 0usize), |(done, total), (_, &defeated)| {
+                            (done + usize::from(defeated), total + 1)
+                        });
+                    (done, total)
+                });
                 let connected = settings.is_some() && site_connected == Some(true);
                 // Team numbers come from the website, so they only show once it has answered.
                 let team = |value: Option<String>| {
@@ -430,6 +492,22 @@ impl ImguiRenderLoop for EROverlayUi {
                         format_shards(state.team_unique_shard_count, state.required_unique_shards)
                     })),
                     team_checks: team(state.map(|state| state.team_unique_check_count.to_string())),
+                    offline: settings.is_none(),
+                    checks_done: checks_done.to_string(),
+                    checks_left: checks_total.saturating_sub(checks_done).to_string(),
+                    // The newest recent notice: this file's own, or a quit-out penalty.
+                    notice: {
+                        let penalty = state
+                            .and_then(|state| state.last_quit_out_penalty)
+                            .map(|(at, ms)| (at, format!("QUIT-OUT {}", format_penalty(ms))));
+                        [self.notice.clone(), penalty]
+                            .into_iter()
+                            .flatten()
+                            .filter(|(at, _)| at.elapsed() < NOTICE_TIME)
+                            .max_by_key(|(at, _)| *at)
+                            .map(|(_, text)| text)
+                    },
+                    status_tag: self.speed_on.then(|| speed_tag(speed.multiplier)),
                 }
             };
             hud::draw(ui, fonts, self.hud_logo.as_ref(), hud_config, &values);

@@ -1,10 +1,11 @@
-use std::path::Path;
+//! The checks list from `[boss] data_file` (e.g. data/engus/2v2_dlc_checks.json),
+//! loaded once at startup. The checks menu (checks_menu.rs) draws it.
 
-use imgui::Ui;
+use std::path::Path;
 
 use crate::overlay::{
     config::RuntimeConfig,
-    data::{BossRegions, RegionData, SharedState, load_localized_boss_data},
+    data::{BossRegions, RegionData, load_localized_boss_data},
 };
 
 pub struct BossPanel {
@@ -34,43 +35,9 @@ impl BossPanel {
             .collect()
     }
 
-    pub fn render(&self, ui: &Ui, state: &SharedState) {
-        let Ok(state) = state.read() else {
-            return;
-        };
-        for region in &self.regions {
-            render_region(ui, region, &state.event_flags);
-        }
-    }
-}
-
-fn render_region(ui: &Ui, region: &RegionData, flags: &std::collections::HashMap<i32, bool>) {
-    let defeated = region
-        .bosses
-        .iter()
-        .filter(|boss| *flags.get(&boss.flag_id).unwrap_or(&false))
-        .count();
-    if let Some(_tree) = ui
-        .tree_node_config(format!(
-            "{} ({}/{})",
-            region.region_name,
-            defeated,
-            region.bosses.len()
-        ))
-        .flags(imgui::TreeNodeFlags::SPAN_AVAIL_WIDTH)
-        .push()
-    {
-        for boss in &region.bosses {
-            let mut checked = *flags.get(&boss.flag_id).unwrap_or(&false);
-            ui.checkbox(
-                format!(
-                    "{}{}",
-                    boss.boss,
-                    if boss.place.is_empty() { "" } else { " " }
-                ),
-                &mut checked,
-            );
-        }
+    /// The checks list, region by region (drawn by overlay/checks_menu.rs).
+    pub fn regions(&self) -> &[RegionData] {
+        &self.regions
     }
 }
 

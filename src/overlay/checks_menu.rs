@@ -1,0 +1,531 @@
+//! The checks menu: opens right under the HUD (or right above it when the HUD
+//! is in a bottom corner), the same width, as tall as it needs up to the edge
+//! of the screen. It never covers the HUD.
+//!
+//! Two views, switched with `[input] toggle_summary`:
+//!
+//!   CHECKS   every check from the `[boss] data_file` list, by region, with
+//!            the ones you've done ticked and greyed out.
+//!   SUMMARY  checks left per region (and which ones), where you found your
+//!            shards, and where you found O Mother (worked out in found.rs).
+//!
+//! The panel behind it is drawn like the HUD's (same dark fill, gold border,
+//! rounded corners, and the same "runs off-screen at the screen edge"), and
+//! the headings use the HUD font. Check and region names use the main font,
+//! so other languages' data files still show.
+
+use std::collections::HashMap;
+
+use imgui::{Condition, FontId, StyleColor, StyleVar, TreeNodeFlags, Ui, WindowFlags, sys};
+
+use crate::overlay::{
+    config::{HudConfig, ScreenCorner},
+    data::RegionData,
+    found::FoundAt,
+    hud::{
+        CARD_TITLE_SIZE, GOLD_LINE, MUTED, PAD_LEFT, PAD_TOP, PANEL_BORDER_ALPHA, PANEL_FILL,
+        PANEL_ROUNDING, Painter, bleed_off_edges, font_pointers, hud_scale, pack, panel_rect,
+    },
+};
+
+// ---- Sizes, in 1080p pixels (scaled like the HUD) ----
+/// Space between the HUD and the menu.
+const GAP: f32 = 8.0;
+/// The menu stops this far from the far edge of the screen.
+const EDGE_MARGIN: f32 = 12.0;
+/// The menu is never shorter than this (it grows to fit its content).
+const MIN_HEIGHT: f32 = 60.0;
+/// "CHECKS" / "SUMMARY" at the top.
+const TITLE_SIZE: f32 = 15.0;
+
+/// Which view the menu shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MenuView {
+    #[default]
+    Checks,
+    Summary,
+}
+
+/// Everything the menu shows this frame (gathered in ui.rs).
+pub struct MenuData<'a> {
+    pub regions: &'a [RegionData],
+    /// Each check's flag: true = done.
+    pub flags: &'a HashMap<i32, bool>,
+    /// Shards in your inventory.
+    pub shards_held: u32,
+    /// Shards found while the overlay was watching (found.rs), in order.
+    pub found_shards: &'a [FoundAt],
+    /// Where O Mother was found (None = not yet).
+    pub o_mother_found: Option<FoundAt>,
+    /// False when `[summary]` has no O Mother setting.
+    pub o_mother_set_up: bool,
+    /// The keys from `[input]`, for the hint at the bottom.
+    pub close_key: Option<&'a str>,
+    pub summary_key: Option<&'a str>,
+    /// overlay_config.toml's error, shown at the top in red.
+    pub config_error: Option<&'a str>,
+}
+
+/// Where the menu goes, as (top-left, size), given the HUD's rectangle.
+/// Pure maths, so it's tested below.
+pub fn menu_rect(
+    hud_min: [f32; 2],
+    hud_max: [f32; 2],
+    display: [f32; 2],
+    hud_at_top: bool,
+    scale: f32,
+    wanted_height: f32,
+) -> ([f32; 2], [f32; 2]) {
+    let gap = GAP * scale;
+    let edge = EDGE_MARGIN * scale;
+    let width = hud_max[0] - hud_min[0];
+    // Room between the HUD and the far edge of the screen.
+    let room = if hud_at_top {
+        display[1] - edge - (hud_max[1] + gap)
+    } else {
+        hud_min[1] - gap - edge
+    }
+    .max(1.0);
+    let height = wanted_height.max(MIN_HEIGHT * scale).min(room).max(1.0);
+    let top = if hud_at_top {
+        hud_max[1] + gap
+    } else {
+        hud_min[1] - gap - height
+    };
+    ([hud_min[0], top], [width, height])
+}
+
+/// One check, found by its flag ID: (check, place, region name).
+type CheckInfo = (String, String, String);
+
+pub struct ChecksMenu {
+    pub view: MenuView,
+    /// How tall the content was last frame, so the window fits it.
+    content_height: f32,
+    /// Flag ID -> check, for naming where things were found.
+    by_flag: HashMap<i32, CheckInfo>,
+}
+
+impl ChecksMenu {
+    pub fn new(regions: &[RegionData]) -> Self {
+        let by_flag = regions
+            .iter()
+            .flat_map(|region| {
+                region.bosses.iter().map(|check| {
+                    (
+                        check.flag_id,
+                        (
+                            check.boss.clone(),
+                            check.place.clone(),
+                            region.region_name.clone(),
+                        ),
+                    )
+                })
+            })
+            .collect();
+        Self {
+            view: MenuView::Checks,
+            content_height: 0.0,
+            by_flag,
+        }
+    }
+
+    /// Draws the menu. Call once per frame while it's open.
+    pub fn draw(&mut self, ui: &Ui, fonts: &[(f32, FontId)], hud: &HudConfig, data: &MenuData) {
+        let display = ui.io().display_size;
+        let s = hud_scale(display, hud);
+        let (hud_min, hud_max) = panel_rect(display, hud);
+        let at_top = matches!(hud.corner, ScreenCorner::TopLeft | ScreenCorner::TopRight);
+        let (pos, size) = menu_rect(hud_min, hud_max, display, at_top, s, self.content_height);
+
+        // ---- The panel, like the HUD's, behind the window ----
+        let fonts = font_pointers(ui, fonts);
+        let background = Painter::new(unsafe { sys::igGetBackgroundDrawList() }, fonts.clone(), s);
+        let (panel_min, panel_max) = bleed_off_edges(
+            pos,
+            [pos[0] + size[0], pos[1] + size[1]],
+            display,
+            PANEL_ROUNDING * s + 4.0,
+        );
+        background.rect(
+            panel_min,
+            panel_max,
+            pack(PANEL_FILL, hud.panel_opacity),
+            pack(GOLD_LINE, PANEL_BORDER_ALPHA),
+            PANEL_ROUNDING * s,
+            2.0 * s,
+        );
+
+        // ---- The window: see-through, no border (the panel is the look) ----
+        let _border = ui.push_style_var(StyleVar::WindowBorderSize(0.0));
+        let _padding = ui.push_style_var(StyleVar::WindowPadding([PAD_LEFT * s, PAD_TOP * s]));
+        let _text = ui.push_style_color(StyleColor::Text, with_alpha(hud.value_color, 1.0));
+        // Tick boxes like the HUD's cards (dark, thin gold edge), and a tighter
+        // list than ImGui's default.
+        let _box = ui.push_style_color(StyleColor::FrameBg, [0.0, 0.0, 0.0, 0.35]);
+        let _box_hover = ui.push_style_color(StyleColor::FrameBgHovered, [0.0, 0.0, 0.0, 0.5]);
+        let _box_press = ui.push_style_color(StyleColor::FrameBgActive, [0.0, 0.0, 0.0, 0.6]);
+        let _box_edge = ui.push_style_color(StyleColor::Border, with_alpha(GOLD_LINE, 0.4));
+        let _frame_padding = ui.push_style_var(StyleVar::FramePadding([3.0 * s, 1.0 * s]));
+        let _item_spacing = ui.push_style_var(StyleVar::ItemSpacing([8.0 * s, 3.0 * s]));
+        let flags = WindowFlags::NO_TITLE_BAR
+            | WindowFlags::NO_RESIZE
+            | WindowFlags::NO_MOVE
+            | WindowFlags::NO_COLLAPSE
+            | WindowFlags::NO_SAVED_SETTINGS
+            | WindowFlags::NO_BACKGROUND
+            | WindowFlags::NO_FOCUS_ON_APPEARING
+            | WindowFlags::NO_NAV;
+        let measured = ui
+            .window("hfam_checks_menu")
+            .position(pos, Condition::Always)
+            .size(size, Condition::Always)
+            .flags(flags)
+            .build(|| {
+                // Headings go in the window, so they scroll and clip with it.
+                let painter = Painter::new(unsafe { sys::igGetWindowDrawList() }, fonts, s);
+                if let Some(error) = data.config_error {
+                    let _red = ui.push_style_color(StyleColor::Text, [1.0, 0.45, 0.4, 1.0]);
+                    ui.text_wrapped(format!("overlay_config.toml has an error: {error}"));
+                    ui.spacing();
+                }
+                match self.view {
+                    MenuView::Checks => self.checks_view(ui, &painter, s, hud, data),
+                    MenuView::Summary => self.summary_view(ui, &painter, s, hud, data),
+                }
+                key_hint(ui, &painter, s, self.view, data);
+                // Content height (window coordinates already count the scroll),
+                // plus the bottom padding, for next frame's window size.
+                let spacing = unsafe { (*sys::igGetStyle()).ItemSpacing.y };
+                ui.cursor_pos()[1] - spacing + PAD_TOP * s
+            });
+        if let Some(height) = measured {
+            self.content_height = height;
+        }
+    }
+
+    /// The full list: every region (open while it has checks left), every check.
+    fn checks_view(&self, ui: &Ui, p: &Painter, s: f32, hud: &HudConfig, data: &MenuData) {
+        let (done, total) = count(data.regions, data.flags);
+        title(
+            ui,
+            p,
+            s,
+            "CHECKS",
+            hud.label_color,
+            &format!("{done} / {total}"),
+            hud.value_color,
+        );
+
+        if data.regions.is_empty() {
+            ui.text_disabled("No checks list loaded: see [boss] data_file.");
+            return;
+        }
+        for (index, region) in data.regions.iter().enumerate() {
+            let region_done = region
+                .bosses
+                .iter()
+                .filter(|check| is_done(data.flags, check.flag_id))
+                .count();
+            let region_total = region.bosses.len();
+            let finished = region_done == region_total;
+
+            // "###" keeps the node's ID the same while its count changes.
+            let node = {
+                let _muted =
+                    finished.then(|| ui.push_style_color(StyleColor::Text, with_alpha(MUTED, 1.0)));
+                ui.tree_node_config(format!("{}###region{index}", region.region_name))
+                    .flags(TreeNodeFlags::SPAN_AVAIL_WIDTH)
+                    .opened(!finished, Condition::Once)
+                    .push()
+            };
+            right_aligned(
+                ui,
+                &format!("{region_done}/{region_total}"),
+                if finished { MUTED } else { hud.label_color },
+            );
+            if let Some(_node) = node {
+                for check in &region.bosses {
+                    let mut ticked = is_done(data.flags, check.flag_id);
+                    {
+                        let _muted = ticked
+                            .then(|| ui.push_style_color(StyleColor::Text, with_alpha(MUTED, 1.0)));
+                        // Clicking it changes nothing: the game decides what's done.
+                        ui.checkbox(
+                            format!("{}###check{}", check.boss, check.flag_id),
+                            &mut ticked,
+                        );
+                    }
+                    if !check.place.is_empty() {
+                        ui.same_line();
+                        ui.text_disabled(&check.place);
+                    }
+                }
+            }
+        }
+    }
+
+    /// The condensed view: checks left, shards, O Mother.
+    fn summary_view(&self, ui: &Ui, p: &Painter, s: f32, hud: &HudConfig, data: &MenuData) {
+        let (done, total) = count(data.regions, data.flags);
+        let left = total - done;
+        let headline = if total > 0 && left == 0 {
+            "ALL DONE".to_string()
+        } else {
+            format!("{left} LEFT")
+        };
+        title(
+            ui,
+            p,
+            s,
+            "SUMMARY",
+            hud.label_color,
+            &headline,
+            hud.value_color,
+        );
+
+        // ---- Checks left, per region, with their names ----
+        section(ui, p, s, "CHECKS LEFT", None);
+        let mut any_left = false;
+        for region in data.regions {
+            let remaining = region
+                .bosses
+                .iter()
+                .filter(|check| !is_done(data.flags, check.flag_id))
+                .map(|check| check.boss.as_str())
+                .collect::<Vec<_>>();
+            if remaining.is_empty() {
+                continue;
+            }
+            any_left = true;
+            ui.text(&region.region_name);
+            right_aligned(ui, &remaining.len().to_string(), hud.label_color);
+            ui.indent();
+            ui.text_disabled_wrapped(remaining.join("  \u{b7}  "));
+            ui.unindent();
+        }
+        if !any_left {
+            ui.text_disabled(if total == 0 {
+                "No checks list loaded."
+            } else {
+                "Every check is done."
+            });
+        }
+
+        // ---- Shards ----
+        ui.dummy([0.0, 6.0 * s]);
+        section(
+            ui,
+            p,
+            s,
+            "SHARDS FOUND",
+            Some((&data.shards_held.to_string(), hud.label_color)),
+        );
+        for (number, found) in data.found_shards.iter().enumerate() {
+            self.found_line(ui, &format!("{}.", number + 1), *found);
+        }
+        let untracked = (data.shards_held as usize).saturating_sub(data.found_shards.len());
+        if untracked > 0 {
+            ui.text_disabled(match untracked {
+                1 => "1 found before the overlay was watching".to_string(),
+                n => format!("{n} found before the overlay was watching"),
+            });
+        } else if data.shards_held == 0 {
+            ui.text_disabled("None yet.");
+        }
+
+        // ---- O Mother ----
+        ui.dummy([0.0, 6.0 * s]);
+        let status = match (data.o_mother_set_up, data.o_mother_found) {
+            (false, _) => ("NOT SET UP", MUTED),
+            (true, Some(_)) => ("FOUND", hud.label_color),
+            (true, None) => ("NOT YET", MUTED),
+        };
+        section(ui, p, s, "O MOTHER", Some(status));
+        match (data.o_mother_set_up, data.o_mother_found) {
+            (false, _) => ui.text_disabled_wrapped(
+                "Add o_mother_flag or o_mother_item_id under [summary] in overlay_config.toml.",
+            ),
+            (true, Some(found)) => self.found_line(ui, "", found),
+            (true, None) => ui.text_disabled("Not found yet."),
+        }
+    }
+
+    /// "1.  Ghostflame Dragon   Northern Lake \u{b7} Gravesite Plain"
+    fn found_line(&self, ui: &Ui, prefix: &str, found: FoundAt) {
+        if !prefix.is_empty() {
+            ui.text_disabled(prefix);
+            ui.same_line();
+        }
+        match found {
+            FoundAt::Check(flag) => match self.by_flag.get(&flag) {
+                Some((check, place, region)) => {
+                    ui.text(check);
+                    ui.same_line();
+                    let place = if place.is_empty() {
+                        region.clone()
+                    } else {
+                        format!("{place} \u{b7} {region}")
+                    };
+                    ui.text_disabled_wrapped(place);
+                }
+                // A check that's no longer in the list (the data file changed).
+                None => ui.text_disabled(format!("Check {flag}")),
+            },
+            FoundAt::Unknown => ui.text_disabled("Unknown spot (no check finished nearby)"),
+        }
+    }
+}
+
+/// Wrapped grey text. (imgui-rs has text_disabled and text_wrapped, not both.)
+trait DisabledWrapped {
+    fn text_disabled_wrapped(&self, text: impl AsRef<str>);
+}
+
+impl DisabledWrapped for Ui {
+    fn text_disabled_wrapped(&self, text: impl AsRef<str>) {
+        let grey = unsafe { (*sys::igGetStyle()).Colors[sys::ImGuiCol_TextDisabled as usize] };
+        let _grey = self.push_style_color(StyleColor::Text, [grey.x, grey.y, grey.z, grey.w]);
+        self.text_wrapped(text);
+    }
+}
+
+fn is_done(flags: &HashMap<i32, bool>, flag: i32) -> bool {
+    flags.get(&flag).copied().unwrap_or(false)
+}
+
+/// (done, total) over every check in the list.
+fn count(regions: &[RegionData], flags: &HashMap<i32, bool>) -> (usize, usize) {
+    regions
+        .iter()
+        .flat_map(|region| region.bosses.iter())
+        .fold((0, 0), |(done, total), check| {
+            (done + usize::from(is_done(flags, check.flag_id)), total + 1)
+        })
+}
+
+fn with_alpha(color: [f32; 3], alpha: f32) -> [f32; 4] {
+    [color[0], color[1], color[2], alpha]
+}
+
+/// Text at the right edge of the line just drawn (on the same line).
+fn right_aligned(ui: &Ui, text: &str, color: [f32; 3]) {
+    let width = ui.calc_text_size(text)[0];
+    let right = ui.window_content_region_max()[0];
+    ui.same_line_with_pos((right - width).max(0.0));
+    ui.text_colored(with_alpha(color, 1.0), text);
+}
+
+/// The menu's title line: big spaced caps on the left, a number on the right,
+/// then a thin gold line.
+fn title(
+    ui: &Ui,
+    p: &Painter,
+    s: f32,
+    text: &str,
+    color: [f32; 3],
+    right: &str,
+    right_color: [f32; 3],
+) {
+    let size = TITLE_SIZE * s;
+    let [x, y] = ui.cursor_screen_pos();
+    let width = ui.content_region_avail()[0];
+    p.spaced(size, [x, y], color, text);
+    p.text_right(size, x + width, y, right_color, right);
+    let line_y = y + size * 1.45;
+    p.fill(
+        [x, line_y],
+        [x + width, line_y + s.max(1.0)],
+        pack(GOLD_LINE, 0.35),
+    );
+    ui.dummy([width, size * 1.45 + 6.0 * s]);
+}
+
+/// A section heading inside a view: small spaced grey caps, optional value
+/// (in its own colour) on the right.
+fn section(ui: &Ui, p: &Painter, s: f32, text: &str, right: Option<(&str, [f32; 3])>) {
+    let size = CARD_TITLE_SIZE * s;
+    let [x, y] = ui.cursor_screen_pos();
+    let width = ui.content_region_avail()[0];
+    p.spaced(size, [x, y], MUTED, text);
+    if let Some((right, color)) = right {
+        p.text_right(size, x + width, y, color, right);
+    }
+    ui.dummy([width, size * 1.5]);
+}
+
+/// The keys, at the bottom: "= CLOSE   0 SUMMARY".
+fn key_hint(ui: &Ui, p: &Painter, s: f32, view: MenuView, data: &MenuData) {
+    let mut parts = Vec::new();
+    if let Some(key) = data.close_key {
+        parts.push(format!("{} CLOSE", key.trim().to_uppercase()));
+    }
+    if let Some(key) = data.summary_key {
+        let other = match view {
+            MenuView::Checks => "SUMMARY",
+            MenuView::Summary => "CHECKS",
+        };
+        parts.push(format!("{} {other}", key.trim().to_uppercase()));
+    }
+    if parts.is_empty() {
+        return;
+    }
+    ui.dummy([0.0, 4.0 * s]);
+    let size = CARD_TITLE_SIZE * s;
+    let [x, y] = ui.cursor_screen_pos();
+    let width = ui.content_region_avail()[0];
+    let text = p.fit(size, &parts.join("    "), width);
+    p.text(size, [x, y], MUTED, &text);
+    ui.dummy([width, size * 1.4]);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MIN_HEIGHT, menu_rect};
+
+    const HUD_MIN: [f32; 2] = [1450.0, 0.0];
+    const HUD_MAX: [f32; 2] = [1920.0, 187.0];
+    const DISPLAY: [f32; 2] = [1920.0, 1080.0];
+
+    #[test]
+    fn sits_under_a_top_hud_without_touching_it() {
+        let (pos, size) = menu_rect(HUD_MIN, HUD_MAX, DISPLAY, true, 1.0, 400.0);
+        assert_eq!(pos, [1450.0, 195.0]);
+        assert_eq!(size, [470.0, 400.0]);
+        assert!(pos[1] > HUD_MAX[1]);
+    }
+
+    #[test]
+    fn stops_short_of_the_bottom_and_scrolls_instead() {
+        let (pos, size) = menu_rect(HUD_MIN, HUD_MAX, DISPLAY, true, 1.0, 5000.0);
+        assert_eq!(pos[1] + size[1], 1080.0 - 12.0);
+    }
+
+    #[test]
+    fn grows_to_fit_but_never_below_the_minimum() {
+        let (_, size) = menu_rect(HUD_MIN, HUD_MAX, DISPLAY, true, 1.0, 0.0);
+        assert_eq!(size[1], MIN_HEIGHT);
+    }
+
+    #[test]
+    fn sits_above_a_bottom_hud() {
+        let hud_min = [0.0, 893.0];
+        let hud_max = [470.0, 1080.0];
+        let (pos, size) = menu_rect(hud_min, hud_max, DISPLAY, false, 1.0, 300.0);
+        assert_eq!(pos, [0.0, 893.0 - 8.0 - 300.0]);
+        assert!(pos[1] + size[1] < hud_min[1]);
+    }
+
+    #[test]
+    fn scales_with_the_hud() {
+        let (pos, _) = menu_rect(
+            [2900.0, 0.0],
+            [3840.0, 374.0],
+            [3840.0, 2160.0],
+            true,
+            2.0,
+            100.0,
+        );
+        assert_eq!(pos[1], 374.0 + 16.0);
+    }
+}

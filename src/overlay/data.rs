@@ -45,6 +45,12 @@ pub struct AppState {
     /// Whether the last upload to the website worked. None = not tried yet
     /// (or no competition file). The HUD warns when this is Some(false).
     pub site_connected: Option<bool>,
+    /// Whether you have O Mother, for the checks summary. None = the overlay
+    /// can't tell (no `[summary]` O Mother setting, or not loaded yet).
+    pub o_mother_owned: Option<bool>,
+    /// The last quit-out penalty: when it was added, and how much (ms).
+    /// The HUD shows it for a few seconds.
+    pub last_quit_out_penalty: Option<(std::time::Instant, u32)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
