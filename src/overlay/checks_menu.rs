@@ -37,6 +37,15 @@ const EDGE_MARGIN: f32 = 12.0;
 const MIN_HEIGHT: f32 = 60.0;
 /// "CHECKS" / "SUMMARY" at the top.
 const TITLE_SIZE: f32 = 15.0;
+/// ImGui's usual indent for a tree node's children, in 1080p pixels.
+const INDENT: f32 = 21.0;
+
+/// The pixel sizes the list font is prepared at (ui.rs adds them): `[common]
+/// font_size` scaled to the screen, from 720p up to 4K with `[hud] scale`.
+/// Drawing from the closest one keeps the text sharp at any resolution.
+pub const MENU_FONT_SIZES: [f32; 16] = [
+    12.0, 13.0, 14.0, 15.0, 16.0, 18.0, 20.0, 22.0, 24.0, 27.0, 30.0, 33.0, 36.0, 40.0, 44.0, 48.0,
+];
 
 /// Which view the menu shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -53,17 +62,37 @@ pub struct MenuData<'a> {
     pub flags: &'a HashMap<i32, bool>,
     /// Shards in your inventory.
     pub shards_held: u32,
-    /// Shards found while the overlay was watching (found.rs), in order.
+    /// Where your shards were found: the done shard checks (exact, from the
+    /// seed's regulation) or the found-list's (found.rs) best guesses.
     pub found_shards: &'a [FoundAt],
+    /// True when `found_shards` comes from the regulation (exact).
+    pub shards_exact: bool,
     /// Where O Mother was found (None = not yet).
     pub o_mother_found: Option<FoundAt>,
     /// False when `[summary]` has no O Mother setting.
     pub o_mother_set_up: bool,
+    /// The list font at each prepared size (MENU_FONT_SIZES).
+    pub list_fonts: &'a [(f32, FontId)],
+    /// `[common] font_size`: the list text's size on a 1080p screen.
+    pub list_font_size: f32,
     /// The keys from `[input]`, for the hint at the bottom.
     pub close_key: Option<&'a str>,
     pub summary_key: Option<&'a str>,
     /// overlay_config.toml's error, shown at the top in red.
     pub config_error: Option<&'a str>,
+}
+
+/// The prepared size closest to `wanted`, preferring one slightly bigger
+/// (shrinking a little looks better than stretching). Pure, so it's tested.
+pub fn closest_size(sizes: &[f32], wanted: f32) -> Option<usize> {
+    let cost = |prepared: f32| {
+        if prepared >= wanted {
+            prepared - wanted
+        } else {
+            (wanted - prepared) * 2.0
+        }
+    };
+    (0..sizes.len()).min_by(|&a, &b| cost(sizes[a]).total_cmp(&cost(sizes[b])))
 }
 
 /// Where the menu goes, as (top-left, size), given the HUD's rectangle.
@@ -168,6 +197,14 @@ impl ChecksMenu {
         let _box_edge = ui.push_style_color(StyleColor::Border, with_alpha(GOLD_LINE, 0.4));
         let _frame_padding = ui.push_style_var(StyleVar::FramePadding([3.0 * s, 1.0 * s]));
         let _item_spacing = ui.push_style_var(StyleVar::ItemSpacing([8.0 * s, 3.0 * s]));
+        let _indent = ui.push_style_var(StyleVar::IndentSpacing(INDENT * s));
+        // The list text, sized for this screen.
+        let sizes = data
+            .list_fonts
+            .iter()
+            .map(|&(size, _)| size)
+            .collect::<Vec<_>>();
+        let list_font = closest_size(&sizes, data.list_font_size * s).map(|i| data.list_fonts[i].1);
         let flags = WindowFlags::NO_TITLE_BAR
             | WindowFlags::NO_RESIZE
             | WindowFlags::NO_MOVE
@@ -182,6 +219,7 @@ impl ChecksMenu {
             .size(size, Condition::Always)
             .flags(flags)
             .build(|| {
+                let _list_font = list_font.map(|id| ui.push_font(id));
                 // Headings go in the window, so they scroll and clip with it.
                 let painter = Painter::new(unsafe { sys::igGetWindowDrawList() }, fonts, s);
                 if let Some(error) = data.config_error {
@@ -325,7 +363,7 @@ impl ChecksMenu {
             self.found_line(ui, &format!("{}.", number + 1), *found);
         }
         let untracked = (data.shards_held as usize).saturating_sub(data.found_shards.len());
-        if untracked > 0 {
+        if untracked > 0 && !data.shards_exact {
             ui.text_disabled(match untracked {
                 1 => "1 found before the overlay was watching".to_string(),
                 n => format!("{n} found before the overlay was watching"),
@@ -481,7 +519,18 @@ fn key_hint(ui: &Ui, p: &Painter, s: f32, view: MenuView, data: &MenuData) {
 
 #[cfg(test)]
 mod tests {
-    use super::{MIN_HEIGHT, menu_rect};
+    use super::{MENU_FONT_SIZES, MIN_HEIGHT, closest_size, menu_rect};
+
+    #[test]
+    fn list_text_scales_with_the_screen() {
+        let pick = |wanted: f32| MENU_FONT_SIZES[closest_size(&MENU_FONT_SIZES, wanted).unwrap()];
+        assert_eq!(pick(20.0), 20.0); // 1080p
+        assert_eq!(pick(20.0 * 1440.0 / 1080.0), 27.0); // 1440p (26.7)
+        assert_eq!(pick(40.0), 40.0); // 4K
+        assert_eq!(pick(13.0), 13.0);
+        assert_eq!(pick(13.6), 14.0); // rounds up rather than stretch a smaller font
+        assert_eq!(closest_size(&[], 20.0), None);
+    }
 
     const HUD_MIN: [f32; 2] = [1450.0, 0.0];
     const HUD_MAX: [f32; 2] = [1920.0, 187.0];

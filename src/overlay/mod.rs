@@ -17,3 +17,4 @@ pub mod view_model;
 pub mod checks_menu;
 pub mod found;
 pub mod quit_out;
+pub mod seed_items;

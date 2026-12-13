@@ -48,6 +48,17 @@ pub struct AppState {
     /// Whether you have O Mother, for the checks summary. None = the overlay
     /// can't tell (no `[summary]` O Mother setting, or not loaded yet).
     pub o_mother_owned: Option<bool>,
+    /// This seed's shard checks, read from its regulation (overlay/seed_items.rs).
+    /// None until read, or if the regulation couldn't be read.
+    pub shard_checks: Option<Vec<i32>>,
+    /// The check that gives O Mother in this seed, if the regulation says.
+    pub o_mother_check: Option<i32>,
+    /// Checks where the found-list (overlay/found.rs) credited a shard: sent
+    /// to the website instead of `shard_checks` if the regulation couldn't be read.
+    pub found_shard_checks: Vec<i32>,
+    /// The Torrent icon's event flag (`[torrent] flag`). None while loading,
+    /// or when `[torrent] show_when` isn't "flag".
+    pub torrent_flag_on: Option<bool>,
     /// The last quit-out penalty: when it was added, and how much (ms).
     /// The HUD shows it for a few seconds.
     pub last_quit_out_penalty: Option<(std::time::Instant, u32)>,
@@ -77,6 +88,11 @@ pub struct BossEntry {
     pub flag_id: i32,
     #[serde(default)]
     pub remembrance: Option<i32>,
+    /// The item lot a boss check awards (ItemLotParam), used to read what the
+    /// check gives from the seed's regulation (er/regulation.rs). Item pickups
+    /// leave it out: their lot is found by the check's flag.
+    #[serde(default)]
+    pub item_lot_id: Option<i32>,
 }
 
 #[derive(Debug, Deserialize, Clone)]

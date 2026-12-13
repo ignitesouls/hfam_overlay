@@ -1,11 +1,18 @@
-//! The Torrent icon: a small picture in a corner of the screen that shows
-//! while the player is on a chosen map, or during a chosen boss fight (where
-//! the seed has enabled Torrent).
+//! The Torrent icon: a small half see-through picture just above the game's
+//! summoning-monument icon (left edge of the screen), shown where the seed
+//! has enabled Torrent.
+//!
+//! When it shows (`[torrent] show_when`):
+//!   "flag" (default)  while event flag 1056458990 is on: the HFaM seeds turn
+//!                     it on in areas where the mod enables Torrent but
+//!                     vanilla doesn't. Read by game_monitor.rs.
+//!   "maps"            the original rule, kept for reference: on the listed
+//!                     maps, or during the listed boss fights.
 //!
 //! Settings live in `[torrent]` in overlay_config.toml (see TorrentConfig in
 //! config.rs). Everything except the picture file hot-reloads.
 //!
-//! Two testing helpers draw text in the same corner:
+//! Two testing helpers draw text next to the icon (either one also shows the flag):
 //!   show_map_name  the map the player is on, e.g. m21_01_00_00
 //!   show_boss_ids  the boss fight in progress: entity ID and NPC (NpcParam) ID
 
@@ -14,7 +21,7 @@ use imgui::Ui;
 use crate::{
     er::location::{BossFight, map_name},
     overlay::{
-        config::{ScreenCorner, TorrentConfig},
+        config::{ScreenCorner, TorrentConfig, TorrentTrigger},
         icons::LoadedIcon,
     },
 };
@@ -41,11 +48,19 @@ pub fn place_in_corner(
 /// The testing lines (map name, boss IDs) that are turned on, top to bottom.
 fn debug_lines(
     config: &TorrentConfig,
+    flag_on: Option<bool>,
     block_id: Option<i32>,
     boss_fight: Option<BossFight>,
     showing_icon: bool,
 ) -> Vec<String> {
     let mut lines = Vec::new();
+    if (config.show_map_name || config.show_boss_ids) && config.show_when == TorrentTrigger::Flag {
+        lines.push(match flag_on {
+            Some(true) => format!("flag {}: ON", config.flag),
+            Some(false) => format!("flag {}: off", config.flag),
+            None => format!("flag {}: (loading)", config.flag),
+        });
+    }
     if config.show_map_name {
         lines.push(match block_id {
             Some(id) => map_name(id),
@@ -67,11 +82,13 @@ fn debug_lines(
     lines
 }
 
-/// Draws the icon (when its conditions are met) and any testing lines. Call once per frame.
+/// Draws the icon (when its conditions are met) and any testing lines. Call
+/// once per frame. `flag_on` is the `[torrent] flag` event flag (None while loading).
 pub fn draw(
     ui: &Ui,
     icon: Option<&LoadedIcon>,
     config: &TorrentConfig,
+    flag_on: Option<bool>,
     block_id: Option<i32>,
     boss_fight: Option<BossFight>,
 ) {
@@ -82,7 +99,7 @@ pub fn draw(
     let icon_height = config.size * scale;
     let draw_list = ui.get_foreground_draw_list();
 
-    let showing_icon = config.shows_icon(block_id, boss_fight);
+    let showing_icon = config.shows_icon(flag_on, block_id, boss_fight);
     if let Some(icon) = icon
         && showing_icon
     {
@@ -100,7 +117,7 @@ pub fn draw(
 
     // Testing lines sit just beyond the icon's spot: above it in the bottom
     // corners, below it in the top corners.
-    let lines = debug_lines(config, block_id, boss_fight, showing_icon);
+    let lines = debug_lines(config, flag_on, block_id, boss_fight, showing_icon);
     if lines.is_empty() {
         return;
     }

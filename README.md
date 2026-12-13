@@ -142,28 +142,28 @@ never covers it. It grows to fit and scrolls if it reaches the screen edge.
   - where you found each shard;
   - where you found O Mother.
 
-How "where" works: the overlay credits each new shard (or O Mother) to the
-check you finished just before it (they normally land within a second of each
-other). A shard with no check finished in the last minute shows as "unknown
-spot". Shards you had before the overlay started are counted but can't be
-placed. The list is saved to `hfam_found.txt` next to the DLL, so restarting
-the game keeps it; it starts again for a different seed.
+How "where" works: the randomizer only puts shards (and O Mother) on check
+locations, and the seed's `regulation.bin` says what every check gives. When
+you load in, the overlay reads each check's item lots from it
+(`src/er/regulation.rs`, `src/overlay/seed_items.rs`):
 
-O Mother needs to be set up once, in `[summary]`, with either:
+- **Shards:** every check whose lot gives Messmer's Kindling (goods 2008021).
+  A shard check that's done is a shard found there, so the summary is exact.
+  These checks are also sent to the website, which counts team shards from
+  them (two teammates at the same check count once). Nobody types shard flags.
+- **O Mother:** the check whose lot gives a gesture. Owning O Mother = that
+  check is done. `[summary] o_mother_item_id` or `o_mother_flag` override it.
+- **Checks matched to a lot:** boss checks by `item_lot_id` in the checks
+  list, item pickups by the flag their lot turns on. A check the console
+  lists under "No item lot found for these checks" needs an `item_lot_id`
+  added to the checks list; until then, the found-list covers it (a new
+  shard is credited to the check finished just before it).
 
-```toml
-[summary]
-o_mother_flag = 0      # an event flag that turns on when O Mother is picked up
-o_mother_item_id = 0   # or: a goods item ID that's in your inventory once you have it
-```
+The found-list is saved to `hfam_found.txt` next to the DLL, so restarting the
+game keeps it; it starts again for a different seed.
 
-Until one is set, the summary says O Mother is NOT SET UP.
-
-To find O Mother's item ID: set `log_new_items = true` under `[summary]` and
-`console = true` under `[common]`, then pick O Mother up in a test seed. The
-console prints `New item: goods ID ...`; put that number in `o_mother_item_id`.
-If nothing new appears (the game may turn the gesture straight into a gesture,
-not an item), use `o_mother_flag` instead, with the flag from the randomizer.
+`log_new_items = true` (with `console = true`) prints what every check gives
+when you load in, and each new item you pick up.
 
 ## Game speed
 
@@ -185,23 +185,36 @@ you've finished.
 
 ## Torrent icon
 
-Some seeds enable Torrent where the game normally doesn't allow it. The
-`[torrent]` section of `overlay_config.toml` shows an icon in a screen corner
-while the player is on one of the listed maps, or during one of the listed boss
-fights:
+A Torrent icon, half see-through, sits right above the game's
+summoning-monument icon on the left of the screen while you're somewhere the
+seed enables Torrent. By default it shows while event flag `1056458990` is on:
+the HFaM seeds turn that flag on in areas where the mod enables Torrent but
+vanilla doesn't.
 
 ```toml
 [torrent]
-icon = "torrent.png"               # PNG in the data folder
-maps = ["m21", "m28_00"]           # map names, or the start of one
-boss_entity_ids = [2045440800]     # the arena's boss (kept by randomizers)
-boss_npc_ids = [21000010]          # the boss actually fought (NpcParam)
-corner = "bottom-right"
-show_map_name = false              # testing: shows the map you're on
-show_boss_ids = false              # testing: shows the boss fight's IDs
+icon = "torrent.png"      # PNG in the data folder
+show_when = "flag"        # or "maps" (the original way, below)
+flag = 1056458990
+corner = "bottom-left"
+size = 64
+margin = [40, 498]        # right above the summoning-monument icon (1080p pixels)
+opacity = 0.5
 ```
 
-Everything except the picture file updates while the game is running.
+The original way is kept for reference and still works with
+`show_when = "maps"`: the icon then shows on the listed maps, or during the
+listed boss fights:
+
+```toml
+maps = ["m21", "m28_00"]           # map names, or the start of one
+boss_entity_ids = [2045440800]     # boss arenas
+boss_npc_ids = [21000010]          # the boss actually being fought
+```
+
+Testing helpers: `show_map_name = true` and `show_boss_ids = true` print the
+current map and boss-fight IDs next to the icon (and, with either on, whether
+the flag is on).
 
 ### Credits
 - [Shura](https://github.com/absolootChaos/absoloot_overlay): absoloot_overlay, the competition scorecard and telemetry this overlay is built on

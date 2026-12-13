@@ -13,11 +13,12 @@ use crate::{
     er::speed::{try_get_game_speed, try_set_game_speed},
     overlay::{
         boss_panel::BossPanel,
-        checks_menu::{ChecksMenu, MenuData, MenuView},
+        checks_menu::{ChecksMenu, MENU_FONT_SIZES, MenuData, MenuView},
         competition::CompetitionRuntime,
         config::{ConfigManager, HudConfig, RuntimeConfig},
         data::{AppState, create_state},
-        found::{FoundTracker, Observation},
+        embedded_font::EMBEDDED_FONT,
+        found::{FoundAt, FoundTracker, Observation},
         game_monitor::is_great_rune_flag,
         hud::{self, HUD_FONT, HUD_FONT_SIZES, HudStatus, HudValues, format_igt, format_shards},
         icons::{LoadedIcon, load_png},
@@ -54,6 +55,26 @@ fn hud_status(
     }
 }
 
+/// Writes overlay_config.toml's error to overlay_config_error.txt next to the
+/// DLL (easy to find without the console), or removes that file once the
+/// settings load fine.
+fn write_config_error_file(dll_directory: &std::path::Path, error: Option<&str>) {
+    let path = dll_directory.join("overlay_config_error.txt");
+    match error {
+        Some(error) => {
+            let _ = std::fs::write(
+                &path,
+                format!(
+                    "hfam_overlay couldn't use overlay_config.toml, so it's running with default settings.\n\n{error}\n"
+                ),
+            );
+        }
+        None => {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+}
+
 /// How long a notice (quit-out penalty, speed key refused) replaces the HUD's status line.
 const NOTICE_TIME: Duration = Duration::from_secs(5);
 
@@ -81,6 +102,9 @@ pub struct EROverlayUi {
     checks_menu: ChecksMenu,
     /// Where shards and O Mother were found (overlay/found.rs).
     found: FoundTracker,
+    /// How many credited shard checks were last given to the website
+    /// (state.found_shard_checks), so it's only rewritten when that changes.
+    reported_found_shards: usize,
     /// Whether the faster game speed is on (`[input] toggle_speed`).
     speed_on: bool,
     /// A message for the HUD's status line from here (e.g. the speed key was
@@ -108,6 +132,8 @@ pub struct EROverlayUi {
     dll_directory: PathBuf,
     /// The HUD's bold font (see overlay/hud.rs), once added to the font atlas.
     hud_fonts: Option<HudFonts>,
+    /// The checks menu's list font at several sizes (see checks_menu.rs).
+    menu_fonts: Option<HudFonts>,
     /// The logo to the left of the HUD, once loaded.
     hud_logo: Option<LoadedIcon>,
     /// The Torrent icon, once loaded (see overlay/torrent.rs).
@@ -133,6 +159,7 @@ impl EROverlayUi {
                 config_path.display()
             ),
         }
+        write_config_error_file(&dll_directory, config_error.as_deref());
         debug_log!(
             "[hfam_overlay] Startup diagnostics: build={}, console_requested={}, console_ready={}, dll_directory='{}'",
             if cfg!(debug_assertions) {
@@ -171,6 +198,7 @@ impl EROverlayUi {
             full_mode: false,
             checks_menu,
             found,
+            reported_found_shards: usize::MAX,
             speed_on: false,
             notice: None,
             config,
@@ -189,6 +217,7 @@ impl EROverlayUi {
             competition_error,
             dll_directory,
             hud_fonts: None,
+            menu_fonts: None,
             hud_logo: None,
             torrent_icon: None,
         }
@@ -212,12 +241,14 @@ impl EROverlayUi {
                 apply_runtime_font_scale(imgui, config.as_ref());
                 self.config = Some(config);
                 self.config_error = None;
+                write_config_error_file(&self.dll_directory, None);
                 debug_log!(
                     "[hfam_overlay] Hot-reloaded overlay style, layout, text, timer, and input bindings"
                 );
             }
             Ok(false) => {}
             Err(error) => {
+                write_config_error_file(&self.dll_directory, Some(&error));
                 self.config_error = Some(error.clone());
                 debug_log!(
                     "[hfam_overlay] UI config reload failed; keeping previous settings: {error}"
@@ -242,9 +273,11 @@ impl ImguiRenderLoop for EROverlayUi {
         );
         self.base_imgui_style = Some(*imgui.style());
 
+        // The main font's file, reused below for the checks menu's list font.
+        let mut main_font_data: &'static [u8] = EMBEDDED_FONT;
         if let Some(config) = &self.config {
             apply_style_config(imgui, config);
-            apply_common_config(imgui, config);
+            main_font_data = apply_common_config(imgui, config);
             apply_runtime_font_scale(imgui, config);
 
             // Pictures are loaded once, here (a new picture file needs a game restart).
@@ -255,11 +288,34 @@ impl ImguiRenderLoop for EROverlayUi {
                 self.torrent_icon = load_png(&self.dll_directory, file, ctx);
             }
         } else {
-            // No usable settings: keep ImGui's own font as the main font.
+            // No usable settings: keep ImGui's own font as the main font, and
+            // still show the default logo.
             imgui
                 .fonts()
                 .add_font(&[FontSource::DefaultFontData { config: None }]);
+            if let Some(file) = &HudConfig::default().logo {
+                self.hud_logo = load_png(&self.dll_directory, file, ctx);
+            }
         }
+
+        // The checks menu's list text: the main font at each size it may be
+        // drawn at (checks_menu.rs picks the one closest to font_size scaled to
+        // the screen), so it scales with the monitor and stays sharp.
+        let menu_fonts = MENU_FONT_SIZES
+            .iter()
+            .map(|&size| {
+                let id = imgui.fonts().add_font(&[FontSource::TtfData {
+                    data: main_font_data,
+                    size_pixels: size,
+                    config: Some(FontConfig {
+                        pixel_snap_h: true,
+                        ..FontConfig::default()
+                    }),
+                }]);
+                (size, id)
+            })
+            .collect();
+        self.menu_fonts = Some(HudFonts(menu_fonts));
 
         // The HUD's bold font. Added after the main font, so the main font stays the default.
         // The HUD font, once per size it's drawn at (hud.rs picks the closest).
@@ -287,6 +343,7 @@ impl ImguiRenderLoop for EROverlayUi {
             self.state.clone(),
             self.igt.clone(),
             flag_ids,
+            self.boss_panel.item_checks(),
             self.config_manager.shared(),
             2_008_021,
             100,
@@ -402,6 +459,23 @@ impl ImguiRenderLoop for EROverlayUi {
                 );
             }
         }
+        // The checks it credited with a shard go to the website too, which
+        // uses them if the regulation couldn't be read (competition.rs).
+        if self.found.shards().len() != self.reported_found_shards {
+            let credited = self
+                .found
+                .shards()
+                .iter()
+                .filter_map(|found| match found {
+                    FoundAt::Check(flag) => Some(*flag),
+                    FoundAt::Unknown => None,
+                })
+                .collect::<Vec<_>>();
+            if let Ok(mut state) = self.state.write() {
+                state.found_shard_checks = credited;
+                self.reported_found_shards = self.found.shards().len();
+            }
+        }
 
         // ---- The checks menu, under the HUD ----
         if self.full_mode
@@ -409,19 +483,56 @@ impl ImguiRenderLoop for EROverlayUi {
         {
             let state = self.state.read().ok();
             let no_flags = HashMap::new();
+            let flags = state
+                .as_deref()
+                .map_or(&no_flags, |state| &state.event_flags);
+            let done = |flag: i32| flags.get(&flag).copied().unwrap_or(false);
+            // Exact when the seed's regulation was read: a done shard check is a
+            // shard found there (plus any check the found-list credited that
+            // the regulation reading missed). Otherwise the found-list's guesses.
+            let exact_shards = state
+                .as_deref()
+                .and_then(|state| state.shard_checks.as_ref())
+                .map(|checks| {
+                    let mut found = checks
+                        .iter()
+                        .copied()
+                        .filter(|&flag| done(flag))
+                        .map(FoundAt::Check)
+                        .collect::<Vec<_>>();
+                    for credited in self.found.shards() {
+                        if matches!(credited, FoundAt::Check(_)) && !found.contains(credited) {
+                            found.push(*credited);
+                        }
+                    }
+                    found
+                });
+            let o_mother_check = state.as_deref().and_then(|state| state.o_mother_check);
             let input = self.config.as_deref().map(|config| &config.input);
             let data = MenuData {
                 regions: self.boss_panel.regions(),
-                flags: state
-                    .as_deref()
-                    .map_or(&no_flags, |state| &state.event_flags),
+                flags,
                 shards_held: state.as_deref().map_or(0, |state| state.key_item_quantity),
-                found_shards: self.found.shards(),
-                o_mother_found: self.found.o_mother(),
-                o_mother_set_up: self
+                found_shards: exact_shards.as_deref().unwrap_or(self.found.shards()),
+                shards_exact: exact_shards.is_some(),
+                o_mother_found: match o_mother_check {
+                    Some(check) if done(check) => Some(FoundAt::Check(check)),
+                    Some(_) => None,
+                    None => self.found.o_mother(),
+                },
+                o_mother_set_up: o_mother_check.is_some()
+                    || self
+                        .config
+                        .as_deref()
+                        .is_some_and(|config| config.summary.o_mother_set_up()),
+                list_fonts: self
+                    .menu_fonts
+                    .as_ref()
+                    .map_or(&[][..], |HudFonts(fonts)| fonts.as_slice()),
+                list_font_size: self
                     .config
                     .as_deref()
-                    .is_some_and(|config| config.summary.o_mother_set_up()),
+                    .map_or(20.0, |config| config.common.font_size),
                 close_key: input.and_then(|input| input.toggle_full_mode.as_deref()),
                 summary_key: input.and_then(|input| input.toggle_summary.as_deref()),
                 config_error: self.config_error.as_deref(),
@@ -524,15 +635,22 @@ impl ImguiRenderLoop for EROverlayUi {
 
         // The Torrent icon (and the testing lines, if turned on) goes on top of everything.
         if let Some(config) = self.config.as_deref() {
-            let (block_id, boss_fight) = self
+            let (flag_on, block_id, boss_fight) = self
                 .state
                 .read()
-                .map(|state| (state.current_block_id, state.boss_fight))
+                .map(|state| {
+                    (
+                        state.torrent_flag_on,
+                        state.current_block_id,
+                        state.boss_fight,
+                    )
+                })
                 .unwrap_or_default();
             torrent::draw(
                 ui,
                 self.torrent_icon.as_ref(),
                 &config.torrent,
+                flag_on,
                 block_id,
                 boss_fight,
             );

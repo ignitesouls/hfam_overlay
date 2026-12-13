@@ -96,7 +96,7 @@ impl HudStatus {
             Self::NotConnected => ("NOT CONNECTED \u{b7} NOT UPLOADING", RED),
             Self::Offline => ("OFFLINE MODE", MUTED),
             Self::OverlayFileProblem => ("OVERLAY FILE PROBLEM \u{b7} SEE CONSOLE", AMBER),
-            Self::SettingsError => ("SETTINGS ERROR \u{b7} SEE CONSOLE", RED),
+            Self::SettingsError => ("SETTINGS ERROR \u{b7} PRESS = FOR DETAILS", RED),
         }
     }
 }

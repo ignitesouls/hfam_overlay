@@ -4,3 +4,4 @@ pub mod gamedata;
 pub mod inventory;
 pub mod location;
 pub mod speed;
+pub mod regulation;

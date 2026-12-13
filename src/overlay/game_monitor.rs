@@ -1,5 +1,6 @@
 use std::{
     collections::{HashMap, HashSet},
+    panic::AssertUnwindSafe,
     sync::{
         Arc, RwLock, RwLockReadGuard, RwLockWriteGuard,
         atomic::{AtomicBool, Ordering},
@@ -17,12 +18,14 @@ use crate::{
         gamedata::{add_to_igt, read_game_data},
         inventory::{try_get_goods, try_get_key_item_quantity},
         location::{BossFight, map_name, try_get_boss_fight, try_get_current_block_id},
+        regulation::{RegulationItems, read_regulation_items},
     },
     overlay::{
         competition::CompetitionSettings,
-        config::{ConfigSnapshot, SharedConfig, VictoryCondition},
+        config::{ConfigSnapshot, SharedConfig, TorrentTrigger, VictoryCondition},
         data::SharedState,
         quit_out::QuitOutDetector,
+        seed_items::find_seed_items,
         victory::VictoryTracker,
     },
 };
@@ -33,6 +36,40 @@ const TELEMETRY_INTERVAL: Duration = Duration::from_secs(2);
 
 pub(crate) fn is_great_rune_flag(flag_id: i32) -> bool {
     GREAT_RUNE_FLAGS.contains(&flag_id)
+}
+
+/// Reads one event flag chosen in the settings (O Mother's, the Torrent
+/// icon's). The flag can change while the game runs (settings hot-reload).
+#[derive(Default)]
+struct SettingFlag {
+    id: Option<i32>,
+    cache: Option<EventFlagCache>,
+    /// The last value read: a failed read keeps it instead of flickering to "off".
+    value: bool,
+}
+
+impl SettingFlag {
+    /// Follows the setting (None = not used).
+    fn set_id(&mut self, id: Option<i32>) {
+        if id != self.id {
+            self.id = id;
+            self.cache = id.map(|flag| EventFlagCache::new([flag]));
+            self.value = false;
+        }
+    }
+
+    /// The flag now, or None when no flag is set.
+    fn read(&mut self, now: Instant) -> Option<bool> {
+        let (Some(flag), Some(cache)) = (self.id, self.cache.as_mut()) else {
+            return None;
+        };
+        if let Ok(sample) = cache.sample(now)
+            && let Some(&value) = sample.values.get(&flag)
+        {
+            self.value = value;
+        }
+        Some(self.value)
+    }
 }
 
 fn write_unpoisoned<T>(lock: &RwLock<T>) -> RwLockWriteGuard<'_, T> {
@@ -310,6 +347,7 @@ pub fn start_game_monitor(
     state: SharedState,
     igt: Arc<RwLock<u32>>,
     flag_ids: Vec<i32>,
+    item_checks: Vec<(i32, Option<i32>)>,
     config: SharedConfig,
     key_item_id: i32,
     poll_ms: u64,
@@ -345,16 +383,24 @@ pub fn start_game_monitor(
         let mut next_telemetry = Instant::now();
         let mut published_block: Option<i32> = None;
         let mut published_boss_fight: Option<BossFight> = None;
-        // O Mother, for the checks summary: a one-flag cache for [summary] o_mother_flag.
-        let mut o_mother_flag_id: Option<i32> = None;
-        let mut o_mother_flags: Option<EventFlagCache> = None;
-        let mut o_mother_flag_value = false;
+        // O Mother, for the checks summary ([summary] o_mother_flag).
+        let mut o_mother_flag = SettingFlag::default();
         let mut published_o_mother: Option<bool> = None;
+        // The Torrent icon's flag ([torrent] flag).
+        let mut torrent_flag = SettingFlag::default();
+        let mut published_torrent_flag: Option<bool> = None;
         // [summary] log_new_items: the goods seen so far, checked once a second.
         let mut known_goods: Option<HashSet<u32>> = None;
         let mut next_goods_scan = Instant::now();
         // [penalty]: spots quit-outs (overlay/quit_out.rs).
         let mut quit_outs = QuitOutDetector::default();
+        // What each check gives, read once from the seed's regulation
+        // (er/regulation.rs), and the O Mother setting it was last worked out for.
+        let mut regulation: Option<RegulationItems> = None;
+        let mut next_regulation_read = Instant::now();
+        let mut regulation_failures = 0u32;
+        let mut seed_items_for: Option<Option<i32>> = None;
+        let mut regulation_o_mother_check: Option<i32> = None;
         if let Ok(mut current_state) = state.write() {
             current_state.total_check_count = boss_flag_ids.len() as u32;
         }
@@ -403,12 +449,33 @@ pub fn start_game_monitor(
             }
             let player_is_loaded = game_data.is_some() && key_item_quantity.is_some();
 
-            // [summary] and [penalty], read every cycle so changes work live.
-            let (summary, penalty) = read_unpoisoned(&config)
+            // [summary], [penalty] and the Torrent flag, read every cycle so
+            // changes work live.
+            let (summary, penalty, torrent_flag_id) = read_unpoisoned(&config)
                 .config
                 .as_ref()
-                .map(|config| (config.summary, config.penalty))
+                .map(|config| {
+                    (
+                        config.summary,
+                        config.penalty,
+                        (config.torrent.show_when == TorrentTrigger::Flag)
+                            .then_some(config.torrent.flag),
+                    )
+                })
                 .unwrap_or_default();
+
+            // The Torrent icon's flag. None while loading, so the icon hides then.
+            torrent_flag.set_id(torrent_flag_id);
+            let torrent_flag_on = if player_is_loaded {
+                torrent_flag.read(cycle_started)
+            } else {
+                None
+            };
+            if torrent_flag_on != published_torrent_flag {
+                debug_log!("[torrent] Flag {torrent_flag_id:?} on: {torrent_flag_on:?}");
+                write_unpoisoned(&state).torrent_flag_on = torrent_flag_on;
+                published_torrent_flag = torrent_flag_on;
+            }
 
             // Quit-out penalty: on the first reading after a quit-out (see
             // overlay/quit_out.rs), add [penalty] quit_out_seconds to the IGT.
@@ -432,13 +499,83 @@ pub fn start_game_monitor(
                 }
             }
 
-            // Do you have O Mother? (for the checks summary, overlay/found.rs)
-            if summary.o_mother_flag != o_mother_flag_id {
-                o_mother_flag_id = summary.o_mother_flag;
-                o_mother_flags = o_mother_flag_id.map(|flag| EventFlagCache::new([flag]));
-                o_mother_flag_value = false;
+            // This seed's shard and O Mother checks, from its regulation. Read
+            // once a character is loaded (the params are certainly loaded by
+            // then); tried once a second until it works. If reading keeps
+            // failing, the found-list (overlay/found.rs) is used instead.
+            if regulation.is_none()
+                && player_is_loaded
+                && regulation_failures < 5
+                && cycle_started >= next_regulation_read
+            {
+                next_regulation_read = cycle_started + Duration::from_secs(1);
+                match std::panic::catch_unwind(AssertUnwindSafe(|| {
+                    read_regulation_items(&item_checks)
+                })) {
+                    Ok(items) => regulation = items,
+                    Err(_) => {
+                        regulation_failures += 1;
+                        debug_log!(
+                            "[seed] Reading the regulation failed (try {regulation_failures} of 5)"
+                        );
+                        next_regulation_read = cycle_started + Duration::from_secs(10);
+                    }
+                }
+                if let Some(items) = &regulation {
+                    if !items.unmatched.is_empty() {
+                        debug_log!(
+                            "[seed] No item lot found for these checks: {:?}",
+                            items.unmatched
+                        );
+                    }
+                    if summary.log_new_items {
+                        for (flag, lot_items) in &items.items_by_check {
+                            debug_log!("[seed] Check {flag} gives (category, ID) {lot_items:?}");
+                        }
+                    }
+                }
             }
-            let o_mother = if !summary.o_mother_set_up() {
+            if let Some(items) = &regulation
+                && seed_items_for != Some(summary.o_mother_item_id)
+            {
+                // (Again whenever o_mother_item_id changes.)
+                seed_items_for = Some(summary.o_mother_item_id);
+                let mut found = find_seed_items(
+                    &items.goods_by_check(),
+                    key_item_id,
+                    summary.o_mother_item_id,
+                    &items.gesture_goods,
+                );
+                if found.shard_checks.is_empty() {
+                    // In case goods use another category number: match by ID alone.
+                    found = find_seed_items(
+                        &items.ids_by_check(),
+                        key_item_id,
+                        summary.o_mother_item_id,
+                        &items.gesture_goods,
+                    );
+                }
+                debug_log!(
+                    "[seed] {} shard checks, O Mother check: {:?}",
+                    found.shard_checks.len(),
+                    found.o_mother_check
+                );
+                regulation_o_mother_check = found.o_mother_check;
+                let mut current = write_unpoisoned(&state);
+                // No shard checks found means the lots couldn't be read
+                // properly: leave it to the found-list instead.
+                current.shard_checks =
+                    (!found.shard_checks.is_empty()).then_some(found.shard_checks);
+                current.o_mother_check = found.o_mother_check;
+            }
+
+            // Do you have O Mother? (for the checks summary, overlay/found.rs)
+            // A flag from the settings, else the check the regulation says
+            // gives it (done = you have it), else the item in the inventory.
+            o_mother_flag.set_id(summary.o_mother_flag.or(regulation_o_mother_check));
+            let o_mother_detectable =
+                summary.o_mother_set_up() || regulation_o_mother_check.is_some();
+            let o_mother = if !o_mother_detectable {
                 None
             } else if !player_is_loaded {
                 // Loading screen or main menu: keep the last answer.
@@ -448,14 +585,8 @@ pub fn start_game_monitor(
                     .o_mother_item_id
                     .and_then(try_get_key_item_quantity)
                     .is_some_and(|quantity| quantity > 0);
-                // A failed read keeps the last value instead of flickering to "no".
-                if let (Some(flag), Some(cache)) = (o_mother_flag_id, o_mother_flags.as_mut())
-                    && let Ok(sample) = cache.sample(cycle_started)
-                    && let Some(&value) = sample.values.get(&flag)
-                {
-                    o_mother_flag_value = value;
-                }
-                Some(by_item || o_mother_flag_value)
+                let by_flag = o_mother_flag.read(cycle_started).unwrap_or(false);
+                Some(by_item || by_flag)
             };
             if o_mother != published_o_mother {
                 debug_log!("[summary] O Mother owned: {o_mother:?}");

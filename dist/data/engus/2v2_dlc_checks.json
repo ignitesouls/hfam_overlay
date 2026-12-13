@@ -31,7 +31,8 @@
       {
         "boss": "Well Depths Key",
         "place": "Belurat, Tower Settlement",
-        "flag_id": 20007510
+        "flag_id": 20007510,
+        "item_lot_id": 20000510
       },
       {
         "boss": "Divine Beast Dancing Lion",
@@ -65,28 +66,33 @@
       {
         "boss": "Imbued Sword Key",
         "place": "Castle Ensis",
-        "flag_id": 2048447800
+        "flag_id": 2048447800,
+        "item_lot_id": 2048440800
       },
       {
         "boss": "O Mother",
         "place": "Outside of Reprimand",
-        "flag_id": 1032500030
+        "flag_id": 1032500030,
+        "item_lot_id": 2050450510
       },
       {
         "boss": "Hole-Laden Necklace",
         "place": "Ymir",
-        "flag_id": 400660
+        "flag_id": 400660,
+        "item_lot_id": 106600
       },
       {
         "boss": "Metyr, Mother of Fingers",
         "place": "Cathedral of Manus Metyr",
         "flag_id": 25000800,
+        "item_lot_id": 10550,
         "rememberance": 18
       },
       {
         "boss": "Count Ymir, High Priest",
         "place": "Cathedral of Manus Metyr",
-        "flag_id": 2051450800
+        "flag_id": 2051450800,
+        "item_lot_id": 106640
       },
       {
         "boss": "Rellana, Twin Moon Knight",
@@ -110,7 +116,8 @@
       {
         "boss": "Dryleaf Dane",
         "place": "Moorth Ruins",
-        "flag_id": 400730
+        "flag_id": 400730,
+        "item_lot_id": 107300
       },
       {
         "boss": "Golden Hippopotamus",
@@ -217,7 +224,8 @@
       {
         "boss": "Demi-Human Queen Marigga",
         "place": "",
-        "flag_id": 2046400800
+        "flag_id": 2046400800,
+        "item_lot_id": 30845
       },
       {
         "boss": "Putrescent Knight",

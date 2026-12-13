@@ -106,13 +106,16 @@ pub struct VictoryConfig {
     pub boss_id: Option<i32>,
 }
 
-/// `[torrent]` in overlay_config.toml: the Torrent icon, shown on chosen maps
-/// or during chosen boss fights. Every setting is explained in
-/// dist/overlay_config.toml; validated into `TorrentConfig` (config.rs).
+/// `[torrent]` in overlay_config.toml: the Torrent icon, shown while an event
+/// flag is on (or, the original way, on chosen maps / during chosen boss
+/// fights). Every setting is explained in dist/overlay_config.toml; validated
+/// into `TorrentConfig` (config.rs).
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TorrentFileConfig {
     pub icon: Option<String>,
+    pub show_when: Option<String>,
+    pub flag: Option<i32>,
     pub maps: Option<Vec<String>>,
     pub boss_entity_ids: Option<Vec<u32>>,
     pub boss_npc_ids: Option<Vec<u32>>,
@@ -232,13 +235,15 @@ fn rgba_u8_to_f32(c: [u8; 4]) -> [f32; 4] {
     ]
 }
 
-/// Apply common config (font, size, charset, etc.).
+/// Apply common config (font, size, charset, etc.). Returns the main font's
+/// file data, so the checks menu can add the same font at other sizes.
 ///
 /// The render backend owns font-atlas creation and upload after the render loop
 /// finishes initializing. Uploading it here would make the DX12 backend submit
 /// the same atlas twice before the first frame.
-pub fn apply_common_config(imgui: &mut Context, cfg: &RuntimeConfig) {
+pub fn apply_common_config(imgui: &mut Context, cfg: &RuntimeConfig) -> &'static [u8] {
     let font_size = cfg.common.font_size;
+    let mut font_data: &'static [u8] = EMBEDDED_FONT;
 
     let fonts = imgui.fonts();
     fonts.clear();
@@ -268,6 +273,7 @@ pub fn apply_common_config(imgui: &mut Context, cfg: &RuntimeConfig) {
                     size_pixels: font_size,
                     config: Some(FontConfig::default()),
                 }]);
+                font_data = leaked;
                 font_loaded = true;
                 font_used = format!("system charset font: {}", charset);
                 debug_log!("[hfam_overlay] ✅ Loaded charset font '{}'", charset);
@@ -292,6 +298,7 @@ pub fn apply_common_config(imgui: &mut Context, cfg: &RuntimeConfig) {
                 size_pixels: font_size,
                 config: Some(FontConfig::default()),
             }]);
+            font_data = leaked;
             font_loaded = true;
             font_used = path.to_string();
             debug_log!("[hfam_overlay] ✅ Loaded user font '{}'", path);
@@ -329,6 +336,7 @@ pub fn apply_common_config(imgui: &mut Context, cfg: &RuntimeConfig) {
         font_used,
         font_size
     );
+    font_data
 }
 
 pub fn key_from_name(name: &str) -> Option<Key> {

@@ -153,6 +153,10 @@ struct SnapshotRequest<'a> {
     death_count: u32,
     check_count: u32,
     shard_count: u32,
+    /// The seed's shard checks, read from its regulation, plus the checks the
+    /// found-list credited. The website counts team shards from these when
+    /// the seed has no shard flags typed in.
+    shard_check_flags: &'a [i32],
     applied_event_delivery_ids: &'a [String],
     applied_death_link_delivery_ids: &'a [String],
 }
@@ -451,6 +455,21 @@ fn upload_loop(
             .read()
             .map(|state| state.applied_death_link_delivery_ids.clone())
             .unwrap_or_default();
+        // The seed's shard checks from its regulation, plus any check the
+        // found-list credited with a shard (covers checks whose item lot the
+        // regulation reading couldn't find).
+        let shard_check_flags = state
+            .read()
+            .map(|state| {
+                let mut flags = state.shard_checks.clone().unwrap_or_default();
+                for &flag in &state.found_shard_checks {
+                    if !flags.contains(&flag) {
+                        flags.push(flag);
+                    }
+                }
+                flags
+            })
+            .unwrap_or_default();
         let request = SnapshotRequest {
             version: 1,
             action: "snapshot",
@@ -463,6 +482,7 @@ fn upload_loop(
             death_count: observation.death_count,
             check_count: observation.check_count,
             shard_count: observation.shard_count,
+            shard_check_flags: &shard_check_flags,
             applied_event_delivery_ids: &applied_event_delivery_ids,
             applied_death_link_delivery_ids: &applied_death_link_delivery_ids,
         };

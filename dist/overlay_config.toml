@@ -7,7 +7,8 @@ console=false
 # leave empty to use embedded font, which only supports Latin characters
 font=""
 
-# font size
+# Size of the checks menu's text on a 1080p screen. It grows with the screen
+# (20 at 1080p = 27 at 1440p = 40 at 4K) and stays sharp.
 font_size=20
 # Runtime multiplier for the loaded font. Hot reloads while the game is open.
 # Accepted range is 0.25 to 4.0.
@@ -121,9 +122,10 @@ mode="None"
 # top-left, top-right, bottom-left or bottom-right
 corner="top-right"
 # Distance from the screen edges [sideways, up/down], in pixels on a 1080p
-# screen. [0,0] tucks the panel right into the corner (its border then runs
-# off-screen on those two sides).
-margin=[0,0]
+# screen; it grows with the screen (12 at 1080p = 16 at 1440p = 24 at 4K).
+# The checks menu lines up with the panel. [0,0] tucks it right into the
+# corner (its border then runs off-screen on those two sides).
+margin=[12,12]
 # 1.0 = normal size, 1.2 = 20% bigger.
 scale=1.0
 # The logo at the top left of the panel: a PNG in the `data` folder ("" = no logo).
@@ -137,50 +139,61 @@ value_color=[244,240,230]
 finished_color=[242,201,106]
 
 [torrent]
-# A Torrent icon in a corner of the screen while the player is on one of the
-# listed maps, OR while one of the listed boss fights is in progress.
+# A Torrent icon just above the game's summoning-monument icon (left edge of
+# the screen), shown where the seed enables Torrent.
 #
 # The picture: a PNG file in the `data` folder. Read once when the game starts
 # (restart the game after changing the file). Everything else updates live.
 icon="torrent.png"
 
-# Maps where Torrent is enabled. A shorter name covers more:
+# When the icon shows:
+#   "flag"  while the event flag below is on (the default). HFaM seeds turn
+#           it on in areas where the mod enables Torrent but vanilla doesn't.
+#   "maps"  the original way, kept for reference: on the maps / during the
+#           boss fights listed further down.
+show_when="flag"
+flag=1056458990
+
+# Where: bottom-left corner, [40, 498] from the edges on a 1080p screen puts
+# a 64 px icon right above the summoning-monument icon. Sizes scale with the
+# screen height.
+corner="bottom-left"
+size=64
+margin=[40,498]
+# 1.0 = solid, 0.5 = half see-through
+opacity=0.5
+
+# Only used with show_when="maps" (the original way):
+# maps where Torrent is enabled. A shorter name covers more:
 #   "m21"          every m21_.. map
 #   "m21_01"       every m21_01_.. map
 #   "m21_01_00_00" exactly that map
 maps=[]
-
 # Boss fights where Torrent is enabled, by the boss's entity ID (the arena:
 # stays the same when enemies are randomized) or NPC ID (NpcParam: the boss
 # actually being fought). Either list matching is enough.
 boss_entity_ids=[]
 boss_npc_ids=[]
 
-# top-left, top-right, bottom-left or bottom-right
-corner="bottom-right"
-# Icon height, and distance from the screen edges [sideways, up/down], in
-# pixels on a 1080p screen.
-size=64
-margin=[24,24]
-# 1.0 = solid, 0.5 = half see-through
-opacity=1.0
-
-# Testing helpers, shown in the same corner (turn off before release):
-# the map you're on, and the IDs of the boss fight in progress.
+# Testing helpers, shown next to the icon (turn off before release): the map
+# you're on, the IDs of the boss fight in progress, and (with either one on)
+# whether the flag is on.
 show_map_name=false
 show_boss_ids=false
 
 [summary]
-# How the checks summary knows you have O Mother. Use either one (0 = not used);
-# with neither, the summary says O Mother is NOT SET UP.
+# Shards and O Mother are found automatically from the seed: the overlay reads
+# what every check gives from the seed's regulation.bin when you load in.
+# O Mother is the check that gives a gesture. Only set these if the console
+# says "O Mother check: None" (0 = not used):
 #   o_mother_flag     an event flag that turns on when O Mother is picked up
-#   o_mother_item_id  a goods item ID that stays in your inventory once you have it
-# Changes work live; no restart needed.
+#   o_mother_item_id  O Mother's goods item ID
 o_mother_flag=0
 o_mother_item_id=0
-# Finding an item's ID: set this to true (and console=true under [common]),
-# pick the item up, and the console prints "New item: goods ID ...".
+# Testing (with console=true under [common]): prints what each check gives
+# when you load in, and "New item: goods ID ..." for each item you pick up.
 log_new_items=false
+
 
 [speed]
 # How fast [input] toggle_speed makes the game: 2.0 = twice as fast (0.1 to 10).

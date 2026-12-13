@@ -48,7 +48,16 @@ impl InputController {
     }
 
     pub fn update_config(&mut self, config: Option<&RuntimeConfig>) {
-        let input = config.map(|config| &config.input);
+        let Some(config) = config else {
+            // overlay_config.toml couldn't be read: use the usual keys, so the
+            // menu can still be opened to show what's wrong with the file.
+            self.toggle_full_mode = parse_setting(Some("="));
+            self.toggle_summary = parse_setting(Some("0"));
+            self.toggle_speed = None;
+            self.click_action = parse_setting(Some("-"));
+            return;
+        };
+        let input = Some(&config.input);
         self.toggle_full_mode =
             parse_setting(input.and_then(|input| input.toggle_full_mode.as_deref()));
         self.toggle_summary =

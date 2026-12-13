@@ -156,12 +156,43 @@ impl MapPattern {
     }
 }
 
+/// The event flag the HFaM seeds turn on while you're in an area where the
+/// mod enables Torrent (and vanilla doesn't).
+pub const TORRENT_FLAG: i32 = 1_056_458_990;
+
+/// What decides when the Torrent icon shows (`[torrent] show_when`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TorrentTrigger {
+    /// "flag": while the event flag `[torrent] flag` is on. The default.
+    #[default]
+    Flag,
+    /// "maps": the original rule, kept for reference: while on one of the
+    /// `maps`, or during one of the `boss_entity_ids` / `boss_npc_ids` fights.
+    MapsAndBosses,
+}
+
+impl TorrentTrigger {
+    fn parse(text: &str) -> Result<Self, String> {
+        match text.trim().to_ascii_lowercase().as_str() {
+            "flag" => Ok(Self::Flag),
+            "maps" => Ok(Self::MapsAndBosses),
+            other => Err(format!(
+                "[torrent] show_when \"{other}\" must be \"flag\" or \"maps\""
+            )),
+        }
+    }
+}
+
 /// The validated `[torrent]` settings.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TorrentConfig {
     /// PNG file inside the `data` folder. `None` = no icon.
     pub icon: Option<String>,
-    /// Maps where the icon shows.
+    /// What decides when the icon shows.
+    pub show_when: TorrentTrigger,
+    /// With show_when = flag: the event flag that shows the icon.
+    pub flag: i32,
+    /// With show_when = maps: maps where the icon shows.
     pub maps: Vec<MapPattern>,
     /// Boss fights (by the boss's entity ID) during which the icon shows.
     pub boss_entity_ids: Vec<u32>,
@@ -184,13 +215,19 @@ impl Default for TorrentConfig {
     fn default() -> Self {
         Self {
             icon: None,
+            show_when: TorrentTrigger::Flag,
+            flag: TORRENT_FLAG,
             maps: Vec::new(),
             boss_entity_ids: Vec::new(),
             boss_npc_ids: Vec::new(),
-            corner: ScreenCorner::default(),
+            // Just above the game's summoning-monument icon (left edge, a
+            // little below the middle): its top is at y = 588 on a 1080p
+            // screen and its centre at x = 72, so a 64 px icon goes at x = 40,
+            // bottom at y = 582.
+            corner: ScreenCorner::BottomLeft,
             size: 64.0,
-            margin: [24.0, 24.0],
-            opacity: 1.0,
+            margin: [40.0, 498.0],
+            opacity: 0.5,
             show_map_name: false,
             show_boss_ids: false,
         }
@@ -198,9 +235,28 @@ impl Default for TorrentConfig {
 }
 
 impl TorrentConfig {
-    /// Should the icon show? Yes when the player is on one of the listed maps,
-    /// or one of the listed boss fights is in progress.
-    pub fn shows_icon(&self, block_id: Option<i32>, boss_fight: Option<BossFight>) -> bool {
+    /// Should the icon show? `flag_on` is the `[torrent] flag` event flag
+    /// (None while loading, or when show_when isn't "flag").
+    pub fn shows_icon(
+        &self,
+        flag_on: Option<bool>,
+        block_id: Option<i32>,
+        boss_fight: Option<BossFight>,
+    ) -> bool {
+        match self.show_when {
+            TorrentTrigger::Flag => flag_on == Some(true),
+            TorrentTrigger::MapsAndBosses => self.shows_icon_on_map_or_boss(block_id, boss_fight),
+        }
+    }
+
+    /// The original rule, kept for reference (show_when = "maps"): yes when
+    /// the player is on one of the listed maps, or one of the listed boss
+    /// fights is in progress.
+    pub fn shows_icon_on_map_or_boss(
+        &self,
+        block_id: Option<i32>,
+        boss_fight: Option<BossFight>,
+    ) -> bool {
         let on_listed_map = block_id.is_some_and(|id| self.maps.iter().any(|map| map.matches(id)));
         let in_listed_fight = boss_fight.is_some_and(|fight| {
             self.boss_entity_ids.contains(&fight.entity_id)
@@ -214,6 +270,15 @@ fn validate_torrent(file: TorrentFileConfig) -> Result<TorrentConfig, String> {
     let defaults = TorrentConfig::default();
     Ok(TorrentConfig {
         icon: file.icon.filter(|icon| !icon.trim().is_empty()),
+        show_when: match file.show_when {
+            Some(text) => TorrentTrigger::parse(&text)?,
+            None => defaults.show_when,
+        },
+        flag: match file.flag {
+            Some(flag) if flag > 0 => flag,
+            Some(flag) => return Err(format!("[torrent] flag must be positive, got {flag}")),
+            None => defaults.flag,
+        },
         maps: file
             .maps
             .unwrap_or_default()
@@ -264,7 +329,7 @@ impl Default for HudConfig {
     fn default() -> Self {
         Self {
             corner: ScreenCorner::TopRight,
-            margin: [0.0, 0.0],
+            margin: [12.0, 12.0],
             scale: 1.0,
             logo: Some("logo.png".to_string()),
             panel_opacity: 0.74,
@@ -667,28 +732,43 @@ mod tests {
 
     #[test]
     fn parses_torrent_settings_and_matches_maps_and_boss_fights() {
-        use super::{MapPattern, ScreenCorner};
+        use super::{MapPattern, ScreenCorner, TorrentTrigger};
         use crate::er::location::BossFight;
 
+        // Default: the flag decides, and maps don't matter.
         let none = parse_runtime("").expect("no torrent section");
-        assert!(none.torrent.maps.is_empty());
-        assert!(!none.torrent.shows_icon(Some(21 << 24), None));
+        assert_eq!(none.torrent.show_when, TorrentTrigger::Flag);
+        assert_eq!(none.torrent.flag, 1056458990);
+        assert_eq!(none.torrent.corner, ScreenCorner::BottomLeft);
+        assert_eq!(none.torrent.opacity, 0.5);
+        assert!(none.torrent.shows_icon(Some(true), None, None));
+        assert!(!none.torrent.shows_icon(Some(false), Some(21 << 24), None));
+        assert!(!none.torrent.shows_icon(None, None, None));
 
+        let other_flag = parse_runtime("[torrent]\nflag = 12345").expect("flag");
+        assert_eq!(other_flag.torrent.flag, 12345);
+        assert!(parse_runtime("[torrent]\nflag = -1").is_err());
+        assert!(parse_runtime("[torrent]\nshow_when = \"always\"").is_err());
+
+        // The original rule, still available with show_when = "maps".
         let config = parse_runtime(
-            "[torrent]\nicon = \"torrent.png\"\nmaps = [\"m21\", \"m28_00_00_00\", \"M60_44\"]\nboss_entity_ids = [2045440800]\nboss_npc_ids = [21000010]\ncorner = \"top_left\"\nopacity = 3",
+            "[torrent]\nshow_when = \"maps\"\nicon = \"torrent.png\"\nmaps = [\"m21\", \"m28_00_00_00\", \"M60_44\"]\nboss_entity_ids = [2045440800]\nboss_npc_ids = [21000010]\ncorner = \"top_left\"\nopacity = 3",
         )
         .expect("torrent section");
         let torrent = &config.torrent;
+        assert_eq!(torrent.show_when, TorrentTrigger::MapsAndBosses);
         assert_eq!(torrent.icon.as_deref(), Some("torrent.png"));
         assert_eq!(torrent.corner, ScreenCorner::TopLeft);
         assert_eq!(torrent.opacity, 1.0);
         let block = |a: i32, b: i32, c: i32, d: i32| Some((a << 24) | (b << 16) | (c << 8) | d);
-        assert!(torrent.shows_icon(block(21, 1, 0, 0), None));
-        assert!(torrent.shows_icon(block(28, 0, 0, 0), None));
-        assert!(!torrent.shows_icon(block(28, 1, 0, 0), None));
-        assert!(torrent.shows_icon(block(60, 44, 36, 0), None));
-        assert!(!torrent.shows_icon(block(60, 45, 36, 0), None));
-        assert!(!torrent.shows_icon(None, None));
+        assert!(torrent.shows_icon(None, block(21, 1, 0, 0), None));
+        assert!(!torrent.shows_icon(Some(true), None, None)); // the flag is ignored here
+        assert!(torrent.shows_icon_on_map_or_boss(block(21, 1, 0, 0), None));
+        assert!(torrent.shows_icon_on_map_or_boss(block(28, 0, 0, 0), None));
+        assert!(!torrent.shows_icon_on_map_or_boss(block(28, 1, 0, 0), None));
+        assert!(torrent.shows_icon_on_map_or_boss(block(60, 44, 36, 0), None));
+        assert!(!torrent.shows_icon_on_map_or_boss(block(60, 45, 36, 0), None));
+        assert!(!torrent.shows_icon_on_map_or_boss(None, None));
 
         let fight = |entity_id, npc_param_id| {
             Some(BossFight {
@@ -696,9 +776,9 @@ mod tests {
                 npc_param_id,
             })
         };
-        assert!(torrent.shows_icon(None, fight(2045440800, 1)));
-        assert!(torrent.shows_icon(block(10, 0, 0, 0), fight(5, 21000010)));
-        assert!(!torrent.shows_icon(block(10, 0, 0, 0), fight(5, 6)));
+        assert!(torrent.shows_icon_on_map_or_boss(None, fight(2045440800, 1)));
+        assert!(torrent.shows_icon_on_map_or_boss(block(10, 0, 0, 0), fight(5, 21000010)));
+        assert!(!torrent.shows_icon_on_map_or_boss(block(10, 0, 0, 0), fight(5, 6)));
 
         for bad in ["21", "m", "m21_", "m21_01_00_00_00", "m300", "m2a"] {
             assert!(MapPattern::parse(bad).is_err(), "accepted {bad}");
@@ -713,7 +793,7 @@ mod tests {
 
         let defaults = parse_runtime("").expect("no hud section");
         assert_eq!(defaults.hud.corner, ScreenCorner::TopRight);
-        assert_eq!(defaults.hud.margin, [0.0, 0.0]);
+        assert_eq!(defaults.hud.margin, [12.0, 12.0]);
         assert_eq!(defaults.hud.logo.as_deref(), Some("logo.png"));
 
         let custom = parse_runtime(

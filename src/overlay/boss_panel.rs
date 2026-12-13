@@ -35,6 +35,16 @@ impl BossPanel {
             .collect()
     }
 
+    /// Every check's (flag, item lot ID), for reading what each check gives
+    /// from the seed's regulation (er/regulation.rs).
+    pub fn item_checks(&self) -> Vec<(i32, Option<i32>)> {
+        self.regions
+            .iter()
+            .flat_map(|region| region.bosses.iter())
+            .map(|check| (check.flag_id, check.item_lot_id))
+            .collect()
+    }
+
     /// The checks list, region by region (drawn by overlay/checks_menu.rs).
     pub fn regions(&self) -> &[RegionData] {
         &self.regions
@@ -57,9 +67,11 @@ mod tests {
                     place: String::new(),
                     flag_id: 123,
                     remembrance: None,
+                    item_lot_id: Some(30820),
                 }],
             }],
         };
         assert_eq!(panel.flag_ids(), [123]);
+        assert_eq!(panel.item_checks(), [(123, Some(30820))]);
     }
 }
