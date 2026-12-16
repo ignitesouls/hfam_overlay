@@ -811,7 +811,6 @@ mod tests {
             summary: None,
             speed: None,
             penalty: None,
-            messages: None,
         })
         .unwrap();
         runtime.victory = victory;

@@ -1,6 +1,6 @@
 [
   {
-    "region_name": "Gravesite Plain",
+    "region_name": "Gravesite Plains",
     "regions": [
       4000,
       4100,
@@ -64,16 +64,47 @@
     ],
     "bosses": [
       {
+        "boss": "O Mother",
+        "place": "Outside of Reprimand",
+        "flag_id": 1032500030,
+        "item_lot_id": 2050450510
+      },
+      {
         "boss": "Imbued Sword Key",
         "place": "Castle Ensis",
         "flag_id": 2048447800,
         "item_lot_id": 2048440800
       },
       {
-        "boss": "O Mother",
+        "boss": "Rellana, Twin Moon Knight",
+        "place": "Castle Ensis",
+        "flag_id": 2048440800,
+        "item_lot_id": 10900,
+        "rememberance": 17
+      },
+      {
+        "boss": "Ralva the Great Red Bear",
+        "place": "North of Moorth Ruins",
+        "flag_id": 2049450800,
+        "item_lot_id": 30930
+      },
+      {
+        "boss": "Black Knight Edredd",
+        "place": "Fort of Reprimand",
+        "flag_id": 2049430850,
+        "item_lot_id": 30965
+      },
+      {
+        "boss": "Ghostflame Dragon",
         "place": "Outside of Reprimand",
-        "flag_id": 1032500030,
-        "item_lot_id": 2050450510
+        "flag_id": 2049430800,
+        "item_lot_id": 30945
+      },
+      {
+        "boss": "Black Knight Garrew",
+        "place": "Fog Rift Fort",
+        "flag_id": 2047450800,
+        "item_lot_id": 30955
       },
       {
         "boss": "Hole-Laden Necklace",
@@ -95,49 +126,6 @@
         "item_lot_id": 106640
       },
       {
-        "boss": "Rellana, Twin Moon Knight",
-        "place": "Castle Ensis",
-        "flag_id": 2048440800,
-        "item_lot_id": 10900,
-        "rememberance": 17
-      },
-      {
-        "boss": "Ghostflame Dragon",
-        "place": "Outside of Reprimand",
-        "flag_id": 2049430800,
-        "item_lot_id": 30945
-      },
-      {
-        "boss": "Ralva the Great Red Bear",
-        "place": "North of Moorth Ruins",
-        "flag_id": 2049450800,
-        "item_lot_id": 30930
-      },
-      {
-        "boss": "Dryleaf Dane",
-        "place": "Moorth Ruins",
-        "flag_id": 400730,
-        "item_lot_id": 107300
-      },
-      {
-        "boss": "Golden Hippopotamus",
-        "place": "Shadow Keep",
-        "flag_id": 21000850,
-        "item_lot_id": 10440
-      },
-      {
-        "boss": "Black Knight Edredd",
-        "place": "Fort of Reprimand",
-        "flag_id": 2049430850,
-        "item_lot_id": 30965
-      },
-      {
-        "boss": "Black Knight Garrew",
-        "place": "Fog Rift Fort",
-        "flag_id": 2047450800,
-        "item_lot_id": 30955
-      },
-      {
         "boss": "Red Bear",
         "place": "Northern Nameless Mausoleum",
         "flag_id": 2046450800,
@@ -150,11 +138,65 @@
         "item_lot_id": 30910
       },
       {
-        "boss": "Commander Gaius",
+        "boss": "Dryleaf Dane",
+        "place": "Moorth Ruins",
+        "flag_id": 400730,
+        "item_lot_id": 107300
+      }
+    ],
+    "dlc": 1
+  },
+  {
+    "region_name": "Shadow Keep Plus",
+    "regions": [
+      2100,
+      2101,
+      2102,
+      4001,
+      4101,
+      6820,
+      6900,
+      6901,
+      6902,
+      6904,
+      6905,
+      6906,
+      6920,
+      6960,
+      2800,
+      4002,
+      6860,
+      6903,
+      2500,
+      6930,
+      6940,
+      6941
+    ],
+    "bosses": [
+      {
+        "boss": "Golden Hippopotamus",
         "place": "Shadow Keep",
-        "flag_id": 2049480800,
-        "item_lot_id": 10640,
-        "rememberance": 19
+        "flag_id": 21000850,
+        "item_lot_id": 10440
+      },
+      {
+        "boss": "Rakshasa",
+        "place": "Eastern Nameless Mausoleum",
+        "flag_id": 2051440800,
+        "item_lot_id": 30830
+      },
+      {
+        "boss": "Jori, Elder Inquisitor",
+        "place": "Darklight Catacombs",
+        "flag_id": 2052430800,
+        "item_lot_id": 10610
+      },
+      {
+        "boss": "Midra, Lord of Frenzied Flame",
+        "place": "Midra's Manse",
+        "flag_id": 28000800,
+        "item_lot_id": 10560,
+        "rememberance": 23
       },
       {
         "boss": "Scadutree Avatar",
@@ -164,22 +206,19 @@
         "rememberance": 24
       },
       {
+        "boss": "Commander Gaius",
+        "place": "Shadow Keep",
+        "flag_id": 2049480800,
+        "item_lot_id": 10640,
+        "rememberance": 19
+      },
+      {
         "boss": "Messmer the Impaler",
         "place": "Shadow Keep",
         "flag_id": 21010800,
         "item_lot_id": 10460,
         "rememberance": 20
-      }
-    ],
-    "dlc": 1
-  },
-  {
-    "region_name": "Hinterlands",
-    "regions": [
-      2500,
-      6930
-    ],
-    "bosses": [
+      },
       {
         "boss": "Tree Sentinel 1",
         "place": "",
@@ -197,54 +236,34 @@
         "place": "",
         "flag_id": 2052480800,
         "item_lot_id": 30960
+      },
+      {
+        "boss": "Divine Beast Dancing Lion",
+        "place": "",
+        "flag_id": 2046460800,
+        "item_lot_id": 30940
+      },
+      {
+        "boss": "Romina, Saint of the Bud",
+        "place": "Church of the Bud",
+        "flag_id": 2044450800,
+        "item_lot_id": 10600,
+        "rememberance": 21
       }
     ],
     "dlc": 1
   },
   {
-    "region_name": "Cerulean Coast",
-    "regions": [
-      2200,
-      6830,
-      6835
-    ],
-    "bosses": [
-      {
-        "boss": "Ghostflame Dragon",
-        "place": "",
-        "flag_id": 2048380850,
-        "item_lot_id": 30840
-      },
-      {
-        "boss": "Dancer of Ranah",
-        "place": "Southern Nameless Mausoleum",
-        "flag_id": 2046380800,
-        "item_lot_id": 30810
-      },
-      {
-        "boss": "Demi-Human Queen Marigga",
-        "place": "",
-        "flag_id": 2046400800,
-        "item_lot_id": 30845
-      },
-      {
-        "boss": "Putrescent Knight",
-        "place": "Stone Coffin Fissure",
-        "flag_id": 22000800,
-        "item_lot_id": 10480,
-        "rememberance": 22
-      }
-    ],
-    "dlc": 1
-  },
-  {
-    "region_name": "Jagged Peak",
+    "region_name": "South",
     "regions": [
       6841,
       6850,
       4102,
       4301,
-      6840
+      6840,
+      2200,
+      6830,
+      6835
     ],
     "bosses": [
       {
@@ -252,12 +271,6 @@
         "place": "Dragon's Pit",
         "flag_id": 43010800,
         "item_lot_id": 20810
-      },
-      {
-        "boss": "Death Rite Bird",
-        "place": "Charo's Hidden Grave",
-        "flag_id": 2047390800,
-        "item_lot_id": 30855
       },
       {
         "boss": "Jagged Peak Drake 1",
@@ -282,60 +295,37 @@
         "place": "Jagged Peak Summit",
         "flag_id": 2054390800,
         "item_lot_id": 10630
-      }
-    ],
-    "dlc": 1
-  },
-  {
-    "region_name": "Recluses' River",
-    "regions": [
-      2800,
-      4002,
-      6860,
-      6903
-    ],
-    "bosses": [
-      {
-        "boss": "Rakshasa",
-        "place": "Eastern Nameless Mausoleum",
-        "flag_id": 2051440800,
-        "item_lot_id": 30830
       },
       {
-        "boss": "Jori, Elder Inquisitor",
-        "place": "Darklight Catacombs",
-        "flag_id": 2052430800,
-        "item_lot_id": 10610
+        "boss": "Death Rite Bird",
+        "place": "Charo's Hidden Grave",
+        "flag_id": 2047390800,
+        "item_lot_id": 30855
       },
       {
-        "boss": "Midra, Lord of Frenzied Flame",
-        "place": "Midra's Manse",
-        "flag_id": 28000800,
-        "item_lot_id": 10560,
-        "rememberance": 23
-      }
-    ],
-    "dlc": 1
-  },
-  {
-    "region_name": "Ancient Ruins of Rauh",
-    "regions": [
-      6940,
-      6941
-    ],
-    "bosses": [
-      {
-        "boss": "Divine Beast Dancing Lion",
+        "boss": "Ghostflame Dragon",
         "place": "",
-        "flag_id": 2046460800,
-        "item_lot_id": 30940
+        "flag_id": 2048380850,
+        "item_lot_id": 30840
       },
       {
-        "boss": "Romina, Saint of the Bud",
-        "place": "Church of the Bud",
-        "flag_id": 2044450800,
-        "item_lot_id": 10600,
-        "rememberance": 21
+        "boss": "Dancer of Ranah",
+        "place": "Southern Nameless Mausoleum",
+        "flag_id": 2046380800,
+        "item_lot_id": 30810
+      },
+      {
+        "boss": "Demi-Human Queen Marigga",
+        "place": "",
+        "flag_id": 2046400800,
+        "item_lot_id": 30845
+      },
+      {
+        "boss": "Putrescent Knight",
+        "place": "Stone Coffin Fissure",
+        "flag_id": 22000800,
+        "item_lot_id": 10480,
+        "rememberance": 22
       }
     ],
     "dlc": 1

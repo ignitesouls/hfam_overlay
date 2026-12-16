@@ -190,29 +190,9 @@ behind the running one when it loads again. Deaths, fast travel and other
 loads never trigger it, nor does loading a different save. No penalty after
 you've finished.
 
-## Pop-up messages
-
-Some story messages stop the game until you confirm them, like Shadow of the
-Erdtree's "Somewhere, a great rune has broken…" near Shadow Keep. The overlay
-turns those into blinking messages: the same text at the top of the screen,
-fading by itself, so nobody loses time confirming it.
-
-- It changes the game's event scripts in memory: every "Display Generic
-  Dialog" with one button (or none) becomes a "Display Blinking Message".
-  Yes/no questions are left alone.
-- It looks after each loading screen, when you move to another map area, and
-  once a minute. The console says what it changed, for example
-  `Pop-up messages: turned 2 into blinking messages (text IDs [...])`.
-- Turn it off in `overlay_config.toml`:
-
-  ```toml
-  [messages]
-  popups_to_blinking=false
-  ```
-
 ## Torrent icon
 
-A Torrent icon, half see-through, sits right above the game's
+A Torrent icon sits right above the game's
 summoning-monument icon on the left of the screen while you're somewhere the
 seed enables Torrent. By default it shows while event flag `1056458990` is on:
 the HFaM seeds turn that flag on in areas where the mod enables Torrent but

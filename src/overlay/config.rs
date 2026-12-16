@@ -8,7 +8,7 @@ use std::{
 use crate::er::location::BossFight;
 use crate::er::location::block_parts;
 use crate::overlay::style::{
-    HudFileConfig, IgniteConfig, MessagesFileConfig, PenaltyFileConfig, SpeedFileConfig, SummaryFileConfig, TimerMode,
+    HudFileConfig, IgniteConfig, PenaltyFileConfig, SpeedFileConfig, SummaryFileConfig, TimerMode,
     TorrentFileConfig, VictoryConfig, VictoryMode,
 };
 
@@ -26,7 +26,6 @@ pub struct RuntimeConfig {
     pub summary: SummaryConfig,
     pub speed: SpeedConfig,
     pub penalty: PenaltyConfig,
-    pub messages: MessagesConfig,
 }
 
 #[derive(Clone, Debug)]
@@ -228,7 +227,7 @@ impl Default for TorrentConfig {
             corner: ScreenCorner::BottomLeft,
             size: 64.0,
             margin: [40.0, 498.0],
-            opacity: 0.5,
+            opacity: 1.0,
             show_map_name: false,
             show_boss_ids: false,
         }
@@ -458,25 +457,6 @@ fn validate_penalty(file: PenaltyFileConfig) -> Result<PenaltyConfig, String> {
     })
 }
 
-/// The validated `[messages]` settings.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct MessagesConfig {
-    /// Turn event pop-ups that only need confirming into blinking messages (er/popups.rs).
-    pub popups_to_blinking: bool,
-}
-
-impl Default for MessagesConfig {
-    fn default() -> Self {
-        Self { popups_to_blinking: true }
-    }
-}
-
-fn validate_messages(file: MessagesFileConfig) -> MessagesConfig {
-    MessagesConfig {
-        popups_to_blinking: file.popups_to_blinking.unwrap_or(true),
-    }
-}
-
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum VictoryCondition {
     Checklist,
@@ -582,7 +562,6 @@ impl TryFrom<IgniteConfig> for RuntimeConfig {
         let summary = validate_summary(file.summary.unwrap_or_default())?;
         let speed = validate_speed(file.speed.unwrap_or_default())?;
         let penalty = validate_penalty(file.penalty.unwrap_or_default())?;
-        let messages = validate_messages(file.messages.unwrap_or_default());
         Ok(Self {
             common: CommonConfig {
                 console: common.console.unwrap_or(false),
@@ -652,7 +631,6 @@ impl TryFrom<IgniteConfig> for RuntimeConfig {
             summary,
             speed,
             penalty,
-            messages,
         })
     }
 }
@@ -762,7 +740,7 @@ mod tests {
         assert_eq!(none.torrent.show_when, TorrentTrigger::Flag);
         assert_eq!(none.torrent.flag, 1056458990);
         assert_eq!(none.torrent.corner, ScreenCorner::BottomLeft);
-        assert_eq!(none.torrent.opacity, 0.5);
+        assert_eq!(none.torrent.opacity, 1.0);
         assert!(none.torrent.shows_icon(Some(true), None, None));
         assert!(!none.torrent.shows_icon(Some(false), Some(21 << 24), None));
         assert!(!none.torrent.shows_icon(None, None, None));
@@ -876,14 +854,6 @@ mod tests {
         let off = parse_runtime("[penalty]\nquit_out_seconds = 0").expect("no penalty");
         assert_eq!(off.penalty.quit_out_ms, 0);
         assert!(parse_runtime("[speed]\nturbo = true").is_err());
-    }
-
-    #[test]
-    fn popups_to_blinking_is_on_unless_turned_off() {
-        assert!(parse_runtime("").expect("defaults").messages.popups_to_blinking);
-        let off = parse_runtime("[messages]\npopups_to_blinking = false").expect("off");
-        assert!(!off.messages.popups_to_blinking);
-        assert!(parse_runtime("[messages]\nblink = true").is_err());
     }
 
     #[test]

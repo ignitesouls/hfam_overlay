@@ -1,4 +1,4 @@
-//! The Torrent icon: a small half see-through picture just above the game's
+//! The Torrent icon: a small picture just above the game's
 //! summoning-monument icon (left edge of the screen), shown where the seed
 //! has enabled Torrent.
 //!

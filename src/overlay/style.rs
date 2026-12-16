@@ -169,14 +169,6 @@ pub struct PenaltyFileConfig {
     pub quit_out_seconds: Option<f32>,
 }
 
-/// `[messages]` in overlay_config.toml: turning "press OK" pop-ups into
-/// blinking messages (er/popups.rs). Validated into `MessagesConfig` (config.rs).
-#[derive(Clone, Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct MessagesFileConfig {
-    pub popups_to_blinking: Option<bool>,
-}
-
 #[derive(Clone, Debug, Deserialize)]
 pub struct IgniteConfig {
     pub common: Option<Common>,
@@ -191,7 +183,6 @@ pub struct IgniteConfig {
     pub summary: Option<SummaryFileConfig>,
     pub speed: Option<SpeedFileConfig>,
     pub penalty: Option<PenaltyFileConfig>,
-    pub messages: Option<MessagesFileConfig>,
 }
 
 pub fn apply_style_config(imgui: &mut Context, cfg: &RuntimeConfig) {

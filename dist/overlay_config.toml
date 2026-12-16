@@ -164,7 +164,7 @@ corner="bottom-left"
 size=64
 margin=[40,498]
 # 1.0 = solid, 0.5 = half see-through
-opacity=0.5
+opacity=1.0
 
 # Only used with show_when="maps" (the original way):
 # maps where Torrent is enabled. A shorter name covers more:
