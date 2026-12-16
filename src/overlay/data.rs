@@ -33,6 +33,13 @@ pub struct AppState {
     pub combined_current_igt_ms: Option<u64>,
     pub combined_check_count: Option<u32>,
     pub combined_death_count: Option<u32>,
+    /// Your teammate's done checks and shard checks, from the website's last
+    /// reply. Empty when offline, on a solo run, or before they've started.
+    /// The checks menu's Summary colours checks by who did them.
+    pub teammate_check_flags: Vec<i32>,
+    pub teammate_shard_flags: Vec<i32>,
+    /// True on a solo practice run (the website says so): the HUD's team card says SOLO.
+    pub solo_run: bool,
     pub total_check_count: u32,
     pub pending_event_flags: Vec<PendingEventFlag>,
     pub applied_event_delivery_ids: Vec<String>,

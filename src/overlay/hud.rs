@@ -116,6 +116,8 @@ pub struct HudValues {
     /// Offline mode: the right-hand card shows this seed's checks (done and
     /// left, from the overlay's own check list) instead of the team.
     pub offline: bool,
+    /// A solo practice run: the team card is titled SOLO instead of TEAM.
+    pub solo: bool,
     pub checks_done: String,
     pub checks_left: String,
     /// A short message that replaces the status line for a few seconds,
@@ -559,7 +561,7 @@ pub fn draw(
             )
         } else {
             (
-                "TEAM",
+                if values.solo { "SOLO" } else { "TEAM" },
                 team,
                 vec![
                     ("SHARDS", values.team_shards.as_str(), config.value_color),

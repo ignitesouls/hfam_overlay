@@ -6,15 +6,19 @@
 //!
 //!   CHECKS   every check from the `[boss] data_file` list, by region, with
 //!            the ones you've done ticked and greyed out.
-//!   SUMMARY  checks left per region (and which ones), where you found your
-//!            shards, and where you found O Mother (worked out in found.rs).
+//!   SUMMARY  checks left per region (and which ones), checks done (coloured
+//!            by who did them: you, your teammate or both), where you found
+//!            your shards, and where you found O Mother (worked out in found.rs).
+//!
+//! Your teammate's checks come from the website (competition.rs), so they
+//! only show while connected, and not on a solo run.
 //!
 //! The panel behind it is drawn like the HUD's (same dark fill, gold border,
 //! rounded corners, and the same "runs off-screen at the screen edge"), and
 //! the headings use the HUD font. Check and region names use the main font,
 //! so other languages' data files still show.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use imgui::{Condition, FontId, StyleColor, StyleVar, TreeNodeFlags, Ui, WindowFlags, sys};
 
@@ -39,6 +43,44 @@ const MIN_HEIGHT: f32 = 60.0;
 const TITLE_SIZE: f32 = 15.0;
 /// ImGui's usual indent for a tree node's children, in 1080p pixels.
 const INDENT: f32 = 21.0;
+
+// ---- Who did a check (Summary and Checks views) ----
+/// Done by you: gold.
+const YOU_COLOR: [f32; 3] = [0.88, 0.76, 0.49];
+/// Done by your teammate (not you): blue.
+const TEAMMATE_COLOR: [f32; 3] = [0.55, 0.73, 1.0];
+/// Done by both of you: green.
+const BOTH_COLOR: [f32; 3] = [0.62, 0.85, 0.52];
+
+/// Who on the team has done a check. Pure, so it's tested.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DoneBy {
+    Nobody,
+    You,
+    Teammate,
+    Both,
+}
+
+impl DoneBy {
+    pub fn of(you: bool, teammate: bool) -> Self {
+        match (you, teammate) {
+            (false, false) => Self::Nobody,
+            (true, false) => Self::You,
+            (false, true) => Self::Teammate,
+            (true, true) => Self::Both,
+        }
+    }
+
+    /// The colour a done check is drawn in (None = not done).
+    pub fn color(self) -> Option<[f32; 3]> {
+        match self {
+            Self::Nobody => None,
+            Self::You => Some(YOU_COLOR),
+            Self::Teammate => Some(TEAMMATE_COLOR),
+            Self::Both => Some(BOTH_COLOR),
+        }
+    }
+}
 
 /// The pixel sizes the list font is prepared at (ui.rs adds them): `[common]
 /// font_size` scaled to the screen, from 720p up to 4K with `[hud] scale`.
@@ -80,6 +122,9 @@ pub struct MenuData<'a> {
     pub summary_key: Option<&'a str>,
     /// overlay_config.toml's error, shown at the top in red.
     pub config_error: Option<&'a str>,
+    /// Your teammate's done checks, from the website. None = offline, solo,
+    /// or not connected yet: the menu then shows only your own checks.
+    pub teammate_checks: Option<&'a [i32]>,
 }
 
 /// The prepared size closest to `wanted`, preferring one slightly bigger
@@ -259,6 +304,7 @@ impl ChecksMenu {
             ui.text_disabled("No checks list loaded: see [boss] data_file.");
             return;
         }
+        let teammate: HashSet<i32> = data.teammate_checks.unwrap_or(&[]).iter().copied().collect();
         for (index, region) in data.regions.iter().enumerate() {
             let region_done = region
                 .bosses
@@ -286,8 +332,16 @@ impl ChecksMenu {
                 for check in &region.bosses {
                     let mut ticked = is_done(data.flags, check.flag_id);
                     {
-                        let _muted = ticked
-                            .then(|| ui.push_style_color(StyleColor::Text, with_alpha(MUTED, 1.0)));
+                        // Done by you: greyed out. Done only by your teammate: blue.
+                        let color = if ticked {
+                            Some(MUTED)
+                        } else if teammate.contains(&check.flag_id) {
+                            Some(TEAMMATE_COLOR)
+                        } else {
+                            None
+                        };
+                        let _color = color
+                            .map(|color| ui.push_style_color(StyleColor::Text, with_alpha(color, 1.0)));
                         // Clicking it changes nothing: the game decides what's done.
                         ui.checkbox(
                             format!("{}###check{}", check.boss, check.flag_id),
@@ -303,10 +357,19 @@ impl ChecksMenu {
         }
     }
 
-    /// The condensed view: checks left, shards, O Mother.
+    /// The condensed view: checks left, checks done (by whom), shards, O Mother.
     fn summary_view(&self, ui: &Ui, p: &Painter, s: f32, hud: &HudConfig, data: &MenuData) {
-        let (done, total) = count(data.regions, data.flags);
-        let left = total - done;
+        let team_mode = data.teammate_checks.is_some();
+        let teammate: HashSet<i32> = data.teammate_checks.unwrap_or(&[]).iter().copied().collect();
+        let done_by =
+            |flag: i32| DoneBy::of(is_done(data.flags, flag), teammate.contains(&flag));
+
+        // "Left" = nobody on the team has done it yet.
+        let checks = || data.regions.iter().flat_map(|region| region.bosses.iter());
+        let total = checks().count();
+        let left = checks()
+            .filter(|check| done_by(check.flag_id) == DoneBy::Nobody)
+            .count();
         let headline = if total > 0 && left == 0 {
             "ALL DONE".to_string()
         } else {
@@ -323,13 +386,19 @@ impl ChecksMenu {
         );
 
         // ---- Checks left, per region, with their names ----
-        section(ui, p, s, "CHECKS LEFT", None);
+        section(
+            ui,
+            p,
+            s,
+            if team_mode { "CHECKS LEFT FOR THE TEAM" } else { "CHECKS LEFT" },
+            None,
+        );
         let mut any_left = false;
         for region in data.regions {
             let remaining = region
                 .bosses
                 .iter()
-                .filter(|check| !is_done(data.flags, check.flag_id))
+                .filter(|check| done_by(check.flag_id) == DoneBy::Nobody)
                 .map(|check| check.boss.as_str())
                 .collect::<Vec<_>>();
             if remaining.is_empty() {
@@ -348,6 +417,50 @@ impl ChecksMenu {
             } else {
                 "Every check is done."
             });
+        }
+
+        // ---- Checks done, per region, coloured by who did them ----
+        ui.dummy([0.0, 6.0 * s]);
+        let done_total = total - left;
+        section(
+            ui,
+            p,
+            s,
+            "CHECKS DONE",
+            Some((&done_total.to_string(), hud.label_color)),
+        );
+        if team_mode {
+            colored_flow(
+                ui,
+                &[
+                    ("You", YOU_COLOR),
+                    ("Teammate", TEAMMATE_COLOR),
+                    ("Both", BOTH_COLOR),
+                ],
+            );
+            ui.dummy([0.0, 2.0 * s]);
+        }
+        for region in data.regions {
+            let done = region
+                .bosses
+                .iter()
+                .filter_map(|check| {
+                    done_by(check.flag_id)
+                        .color()
+                        .map(|color| (check.boss.as_str(), color))
+                })
+                .collect::<Vec<_>>();
+            if done.is_empty() {
+                continue;
+            }
+            ui.text(&region.region_name);
+            right_aligned(ui, &done.len().to_string(), hud.label_color);
+            ui.indent();
+            colored_flow(ui, &done);
+            ui.unindent();
+        }
+        if done_total == 0 {
+            ui.text_disabled("None yet.");
         }
 
         // ---- Shards ----
@@ -442,6 +555,33 @@ fn count(regions: &[RegionData], flags: &HashMap<i32, bool>) -> (usize, usize) {
         })
 }
 
+/// Names in a row, each in its own colour, separated by dots, wrapping onto
+/// new lines like `text_wrapped` does. (ImGui can't wrap a line made of
+/// differently coloured pieces by itself, so this measures each name.)
+fn colored_flow(ui: &Ui, items: &[(&str, [f32; 3])]) {
+    const SEPARATOR: &str = "  \u{b7}  ";
+    let start_x = ui.cursor_pos()[0];
+    let right = ui.window_content_region_max()[0];
+    let separator_width = ui.calc_text_size(SEPARATOR)[0];
+    let mut x = start_x;
+    for (index, (text, color)) in items.iter().enumerate() {
+        let width = ui.calc_text_size(text)[0];
+        if index > 0 {
+            if x + separator_width + width > right {
+                // Doesn't fit: this name starts a new line.
+                x = start_x;
+            } else {
+                ui.same_line_with_spacing(0.0, 0.0);
+                ui.text_disabled(SEPARATOR);
+                ui.same_line_with_spacing(0.0, 0.0);
+                x += separator_width;
+            }
+        }
+        ui.text_colored(with_alpha(*color, 1.0), text);
+        x += width;
+    }
+}
+
 fn with_alpha(color: [f32; 3], alpha: f32) -> [f32; 4] {
     [color[0], color[1], color[2], alpha]
 }
@@ -519,7 +659,18 @@ fn key_hint(ui: &Ui, p: &Painter, s: f32, view: MenuView, data: &MenuData) {
 
 #[cfg(test)]
 mod tests {
-    use super::{MENU_FONT_SIZES, MIN_HEIGHT, closest_size, menu_rect};
+    use super::{DoneBy, MENU_FONT_SIZES, MIN_HEIGHT, closest_size, menu_rect};
+
+    #[test]
+    fn who_did_a_check() {
+        assert_eq!(DoneBy::of(false, false), DoneBy::Nobody);
+        assert_eq!(DoneBy::of(true, false), DoneBy::You);
+        assert_eq!(DoneBy::of(false, true), DoneBy::Teammate);
+        assert_eq!(DoneBy::of(true, true), DoneBy::Both);
+        assert_eq!(DoneBy::Nobody.color(), None);
+        assert_ne!(DoneBy::You.color(), DoneBy::Teammate.color());
+        assert_ne!(DoneBy::Teammate.color(), DoneBy::Both.color());
+    }
 
     #[test]
     fn list_text_scales_with_the_screen() {

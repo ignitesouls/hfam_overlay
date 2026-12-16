@@ -31,13 +31,16 @@ language=""
 [input]
 # Opens / closes the checks menu (it opens under the HUD).
 toggle_full_mode="="
+
 # Switches the checks menu between the CHECKS list and the SUMMARY (checks
 # left, where you found your shards and O Mother). Also opens the menu.
 # A combination works too, e.g. "CTRL+F2".
 toggle_summary="0"
+
 # Turns the faster game speed ([speed] below) on and off. No key by default:
 # put one here to use it, e.g. toggle_speed="F5".
-toggle_speed=""
+toggle_speed="CTRL+F2"
+
 # shortcut key to trigger a mouse click
 click_action="-"
 
@@ -188,7 +191,7 @@ show_boss_ids=false
 # says "O Mother check: None" (0 = not used):
 #   o_mother_flag     an event flag that turns on when O Mother is picked up
 #   o_mother_item_id  O Mother's goods item ID
-o_mother_flag=0
+o_mother_flag=11107973
 o_mother_item_id=0
 # Testing (with console=true under [common]): prints what each check gives
 # when you load in, and "New item: goods ID ..." for each item you pick up.
@@ -206,3 +209,6 @@ allow_in_races=false
 # Added to your in-game time each time you quit out to the main menu and load
 # back in (0 = no penalty). The HUD shows "QUIT-OUT +0.5S" for a few seconds.
 quit_out_seconds=0.5
+
+[messages]
+popups_to_blinking=true

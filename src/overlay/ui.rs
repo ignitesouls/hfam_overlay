@@ -509,6 +509,12 @@ impl ImguiRenderLoop for EROverlayUi {
                 });
             let o_mother_check = state.as_deref().and_then(|state| state.o_mother_check);
             let input = self.config.as_deref().map(|config| &config.input);
+            // Your teammate's checks, once the website has answered (not offline, not solo).
+            let teammate_checks = state.as_deref().filter(|state| {
+                self.competition.settings().is_some()
+                    && state.site_connected == Some(true)
+                    && !state.solo_run
+            });
             let data = MenuData {
                 regions: self.boss_panel.regions(),
                 flags,
@@ -536,6 +542,7 @@ impl ImguiRenderLoop for EROverlayUi {
                 close_key: input.and_then(|input| input.toggle_full_mode.as_deref()),
                 summary_key: input.and_then(|input| input.toggle_summary.as_deref()),
                 config_error: self.config_error.as_deref(),
+                teammate_checks: teammate_checks.map(|state| state.teammate_check_flags.as_slice()),
             };
             self.checks_menu.draw(ui, fonts, hud_config, &data);
 
@@ -604,6 +611,7 @@ impl ImguiRenderLoop for EROverlayUi {
                     })),
                     team_checks: team(state.map(|state| state.team_unique_check_count.to_string())),
                     offline: settings.is_none(),
+                    solo: connected && state.is_some_and(|state| state.solo_run),
                     checks_done: checks_done.to_string(),
                     checks_left: checks_total.saturating_sub(checks_done).to_string(),
                     // The newest recent notice: this file's own, or a quit-out penalty.

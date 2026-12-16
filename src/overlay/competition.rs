@@ -188,6 +188,13 @@ struct SnapshotResponse {
     combined_current_igt_ms: Option<u64>,
     combined_check_count: Option<u32>,
     combined_death_count: Option<u32>,
+    /// Added Dec 2026 (older websites don't send them, hence the defaults).
+    #[serde(default)]
+    teammate_check_flags: Vec<i32>,
+    #[serde(default)]
+    teammate_shard_flags: Vec<i32>,
+    #[serde(default)]
+    solo_run: bool,
     #[serde(default)]
     event_flag_deliveries: Vec<EventFlagDelivery>,
     #[serde(default)]
@@ -525,6 +532,9 @@ fn upload_loop(
                     state.combined_current_igt_ms = response.combined_current_igt_ms;
                     state.combined_check_count = response.combined_check_count;
                     state.combined_death_count = response.combined_death_count;
+                    state.teammate_check_flags = response.teammate_check_flags;
+                    state.teammate_shard_flags = response.teammate_shard_flags;
+                    state.solo_run = response.solo_run;
                     for delivery in response.event_flag_deliveries {
                         if delivery.event_flag >= 0
                             && !state

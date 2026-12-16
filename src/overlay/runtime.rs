@@ -9,7 +9,10 @@ use std::{
 use crossbeam::channel::Sender;
 
 use crate::{
-    er::{death_link::start_death_link_writer, events::start_event_flag_writer},
+    er::{
+        death_link::start_death_link_writer, events::start_event_flag_writer,
+        popups::start_popup_converter,
+    },
     overlay::{
         competition::CompetitionSettings,
         config::SharedConfig,
@@ -23,6 +26,8 @@ pub struct OverlayRuntime {
     monitor_thread: Option<thread::JoinHandle<()>>,
     event_writer_thread: Option<thread::JoinHandle<()>>,
     death_link_writer_thread: Option<thread::JoinHandle<()>>,
+    /// Turns "press OK" pop-ups into blinking messages (er/popups.rs).
+    popup_thread: Option<thread::JoinHandle<()>>,
 }
 
 impl OverlayRuntime {
@@ -32,6 +37,7 @@ impl OverlayRuntime {
             monitor_thread: None,
             event_writer_thread: None,
             death_link_writer_thread: None,
+            popup_thread: None,
         }
     }
 
@@ -49,6 +55,7 @@ impl OverlayRuntime {
     ) {
         self.stop();
         self.monitor_stop.store(false, Ordering::Release);
+        let popup_config = config.clone();
         let death_link_rebound_seconds = competition
             .as_ref()
             .map(|settings| settings.death_link_rebound_seconds)
@@ -76,11 +83,15 @@ impl OverlayRuntime {
             poll_ms,
             death_link_rebound_seconds,
         ));
+        self.popup_thread = Some(start_popup_converter(self.monitor_stop.clone(), popup_config));
     }
 
     pub fn stop(&mut self) {
         self.monitor_stop.store(true, Ordering::Release);
         if let Some(thread) = self.monitor_thread.take() {
+            let _ = thread.join();
+        }
+        if let Some(thread) = self.popup_thread.take() {
             let _ = thread.join();
         }
         // The writer registers work with Elden Ring's task system. Signal the

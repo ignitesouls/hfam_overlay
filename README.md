@@ -135,12 +135,19 @@ never covers it. It grows to fit and scrolls if it reaches the screen edge.
 
 - **CHECKS view:** every check in the `[boss] data_file` list (for HFaM,
   `data/engus/2v2_dlc_checks.json`), by region. Regions with checks left start
-  open; done checks are ticked and greyed out.
+  open; done checks are ticked and greyed out. Checks only your teammate has
+  done are shown in blue.
 - **SUMMARY view:** press `0` (`[input] toggle_summary`). It also opens the
   menu straight onto the summary. It shows:
-  - checks left in each region, with their names;
+  - checks left in each region, with their names (with a teammate: checks
+    neither of you has done);
+  - checks done in each region, coloured by who did them: gold = you,
+    blue = your teammate, green = both of you;
   - where you found each shard;
   - where you found O Mother.
+
+  Your teammate's checks come back from the website with every upload, so
+  they show while you're connected (not offline, and not on a solo run).
 
 How "where" works: the randomizer only puts shards (and O Mother) on check
 locations, and the seed's `regulation.bin` says what every check gives. When
@@ -182,6 +189,26 @@ penalty: a quit-out is spotted because the save's in-game time is slightly
 behind the running one when it loads again. Deaths, fast travel and other
 loads never trigger it, nor does loading a different save. No penalty after
 you've finished.
+
+## Pop-up messages
+
+Some story messages stop the game until you confirm them, like Shadow of the
+Erdtree's "Somewhere, a great rune has broken…" near Shadow Keep. The overlay
+turns those into blinking messages: the same text at the top of the screen,
+fading by itself, so nobody loses time confirming it.
+
+- It changes the game's event scripts in memory: every "Display Generic
+  Dialog" with one button (or none) becomes a "Display Blinking Message".
+  Yes/no questions are left alone.
+- It looks after each loading screen, when you move to another map area, and
+  once a minute. The console says what it changed, for example
+  `Pop-up messages: turned 2 into blinking messages (text IDs [...])`.
+- Turn it off in `overlay_config.toml`:
+
+  ```toml
+  [messages]
+  popups_to_blinking=false
+  ```
 
 ## Torrent icon
 
