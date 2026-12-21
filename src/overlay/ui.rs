@@ -23,9 +23,11 @@ use crate::{
         hud::{self, HUD_FONT, HUD_FONT_SIZES, HudStatus, HudValues, format_igt, format_shards},
         icons::{LoadedIcon, load_png},
         input::InputController,
+        integrity,
         layout::normalize_swap_chain_framebuffer_scale,
         quit_out::format_penalty,
         runtime::OverlayRuntime,
+        seed_file,
         style::{apply_common_config, apply_runtime_font_scale, apply_style_config},
         torrent,
     },
@@ -178,6 +180,8 @@ impl EROverlayUi {
         let (competition, competition_error) = CompetitionRuntime::load(&dll_directory);
         // The found-list belongs to one seed: the website's seed ID when there's
         // an overlay file, otherwise the checks list (offline/practice seeds).
+        // The seed ID comes from the file itself, so it's the same list even
+        // when the website can't be reached (shards found then aren't lost).
         let found_key = match competition.settings() {
             Some(settings) => format!("seed:{}", settings.seed_id),
             None => format!(
@@ -191,7 +195,57 @@ impl EROverlayUi {
         if let Some(error) = &competition_error {
             debug_log!("[hfam_telemetry] Competition configuration unavailable: {error}");
         } else if competition.settings().is_some() {
-            debug_log!("[hfam_telemetry] Competition configuration loaded");
+            debug_log!(
+                "[hfam_telemetry] Overlay file loaded; connecting to the website in the background"
+            );
+        }
+
+        // This seed's shard checks from seed_data.bin, if Dionysus put one in
+        // the overlay folder (overlay/seed_file.rs). Only the count is logged.
+        let state = create_state();
+        let seed_file = seed_file::load(&dll_directory);
+        let seed_data_status = match &seed_file {
+            Ok(Some(_)) => "ok",
+            Ok(None) => "missing",
+            Err(_) => "unreadable",
+        };
+        let (package_files, dll_files) = match seed_file {
+            Ok(Some(file)) => {
+                debug_log!(
+                    "[seed] {}: {} shard checks",
+                    seed_file::FILE_NAME,
+                    file.shard_checks.len()
+                );
+                if let Ok(mut current) = state.write() {
+                    current.shard_checks = Some(file.shard_checks);
+                    current.o_mother_check = file.o_mother_check;
+                    current.shard_checks_from_file = true;
+                }
+                (file.package_files, file.dll_files)
+            }
+            Ok(None) => Default::default(),
+            Err(error) => {
+                debug_log!("[seed] ⚠ {error}; using the regulation and found-list instead");
+                Default::default()
+            }
+        };
+
+        // Anticheat checks (overlay/integrity.rs), only for players with a
+        // personal overlay file: their findings go to the organizers with
+        // their progress. Nothing is shown in game.
+        if competition.settings().is_some() {
+            integrity::start(
+                state.clone(),
+                integrity::SeedInfo {
+                    seed_dir: dll_directory
+                        .parent()
+                        .map(std::path::Path::to_path_buf)
+                        .unwrap_or_else(|| dll_directory.to_path_buf()),
+                    package_files,
+                    dll_files,
+                    seed_data: seed_data_status,
+                },
+            );
         }
         debug_log!("[hfam_overlay] UI state constructed successfully");
         Self {
@@ -207,7 +261,7 @@ impl EROverlayUi {
             base_imgui_style: None,
             input,
             boss_panel,
-            state: create_state(),
+            state,
             igt: Arc::new(RwLock::new(0)),
             runtime: OverlayRuntime::new(),
             competition,
@@ -348,7 +402,7 @@ impl ImguiRenderLoop for EROverlayUi {
             2_008_021,
             100,
             self.competition.sender(),
-            self.competition.settings().cloned(),
+            self.competition.live(),
         );
         debug_log!("[hfam_overlay] Game monitor started successfully.");
     }
@@ -427,6 +481,15 @@ impl ImguiRenderLoop for EROverlayUi {
         {
             // Keep it applied (loads can reset it) and follow multiplier changes.
             try_set_game_speed(speed.multiplier);
+        }
+        // The anticheat (integrity.rs) ignores the game speed while this is on.
+        if self
+            .state
+            .read()
+            .is_ok_and(|state| state.overlay_speed_on != self.speed_on)
+            && let Ok(mut state) = self.state.write()
+        {
+            state.overlay_speed_on = self.speed_on;
         }
 
         let io = ui.io();

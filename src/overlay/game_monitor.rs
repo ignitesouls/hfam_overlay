@@ -21,7 +21,7 @@ use crate::{
         regulation::{RegulationItems, read_regulation_items},
     },
     overlay::{
-        competition::CompetitionSettings,
+        competition::{CompetitionSettings, SharedCompetition},
         config::{ConfigSnapshot, SharedConfig, TorrentTrigger, VictoryCondition},
         data::SharedState,
         quit_out::QuitOutDetector,
@@ -353,9 +353,16 @@ pub fn start_game_monitor(
     poll_ms: u64,
     stop: Arc<AtomicBool>,
     observation_tx: Option<Sender<MonitorObservation>>,
-    competition: Option<CompetitionSettings>,
+    live_competition: SharedCompetition,
 ) -> thread::JoinHandle<()> {
     thread::spawn(move || {
+        // The competition settings (win flag, shard rules) arrive once the
+        // website answers, which can be after this starts or after retries
+        // (overlay/competition.rs). Until then: offline behaviour, nothing sent.
+        let mut competition: Option<CompetitionSettings> = live_competition
+            .read()
+            .ok()
+            .and_then(|settings| (*settings).clone());
         let update_interval = Duration::from_millis(poll_ms.max(10));
         let boss_flag_ids: HashSet<_> = flag_ids
             .into_iter()
@@ -400,15 +407,36 @@ pub fn start_game_monitor(
         let mut next_regulation_read = Instant::now();
         let mut regulation_failures = 0u32;
         let mut seed_items_for: Option<Option<i32>> = None;
-        let mut regulation_o_mother_check: Option<i32> = None;
+        // seed_data.bin's O Mother check, if the seed has one (read at startup, ui.rs).
+        let mut regulation_o_mother_check: Option<i32> = {
+            let current = read_unpoisoned(&state);
+            current
+                .shard_checks_from_file
+                .then_some(current.o_mother_check)
+                .flatten()
+        };
         if let Ok(mut current_state) = state.write() {
             current_state.total_check_count = boss_flag_ids.len() as u32;
         }
 
         while !stop.load(Ordering::Acquire) {
             let cycle_started = Instant::now();
+            // Connected since the last cycle? Start watching the competition's
+            // flags and sending progress straight away.
+            let mut competition_arrived = false;
+            if competition.is_none()
+                && let Some(settings) = live_competition
+                    .read()
+                    .ok()
+                    .and_then(|settings| (*settings).clone())
+            {
+                competition = Some(settings);
+                competition_arrived = true;
+                next_telemetry = cycle_started;
+                debug_log!("[hfam_overlay] Competition settings received; sending progress");
+            }
             let latest = configured_victory_for_competition(&config, competition.as_ref());
-            if reconfigure_victory(&mut configured, latest, &mut victory) {
+            if reconfigure_victory(&mut configured, latest, &mut victory) || competition_arrived {
                 flag_cache =
                     create_competition_flag_cache(&boss_flag_ids, &victory, competition.as_ref());
                 last_unresolved_count = None;
@@ -556,17 +584,27 @@ pub fn start_game_monitor(
                     );
                 }
                 debug_log!(
-                    "[seed] {} shard checks, O Mother check: {:?}",
+                    // Counts only: the console must not say where things are.
+                    "[seed] {} shard checks, O Mother check known: {}",
                     found.shard_checks.len(),
-                    found.o_mother_check
+                    found.o_mother_check.is_some()
                 );
-                regulation_o_mother_check = found.o_mother_check;
                 let mut current = write_unpoisoned(&state);
-                // No shard checks found means the lots couldn't be read
-                // properly: leave it to the found-list instead.
-                current.shard_checks =
-                    (!found.shard_checks.is_empty()).then_some(found.shard_checks);
-                current.o_mother_check = found.o_mother_check;
+                if current.shard_checks_from_file {
+                    // seed_data.bin already said, exactly. Only fill in O Mother
+                    // if the file didn't name its check.
+                    if current.o_mother_check.is_none() {
+                        current.o_mother_check = found.o_mother_check;
+                    }
+                    regulation_o_mother_check = current.o_mother_check;
+                } else {
+                    regulation_o_mother_check = found.o_mother_check;
+                    // No shard checks found means the lots couldn't be read
+                    // properly: leave it to the found-list instead.
+                    current.shard_checks =
+                        (!found.shard_checks.is_empty()).then_some(found.shard_checks);
+                    current.o_mother_check = found.o_mother_check;
+                }
             }
 
             // Do you have O Mother? (for the checks summary, overlay/found.rs)

@@ -2,7 +2,7 @@ use std::{
     fs,
     path::Path,
     sync::{
-        Arc,
+        Arc, RwLock,
         atomic::{AtomicBool, Ordering},
     },
     thread,
@@ -15,11 +15,33 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     debug_log,
-    overlay::{data::SharedState, game_monitor::MonitorObservation},
+    overlay::{data::SharedState, game_monitor::MonitorObservation, integrity::IntegrityReport},
 };
 
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
+// Generous: the website's first answer can take several seconds while it wakes up.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 const ERROR_LOG_INTERVAL: Duration = Duration::from_secs(30);
+/// How long to wait before retrying when the website refuses the overlay file
+/// itself (e.g. an old copy after the seed was downloaded again). Retrying
+/// fast won't help, but the player may fix it, so it keeps trying slowly.
+const REFUSED_RETRY_DELAY: Duration = Duration::from_secs(60);
+
+/// The full competition settings once the website has sent the seed's
+/// manifest (win flag, shard rules...). None until then. Shared with the game
+/// monitor, which starts sending progress as soon as it turns Some.
+pub type SharedCompetition = Arc<RwLock<Option<CompetitionSettings>>>;
+
+/// How long to wait before connection attempt number `attempt` + 1:
+/// 2 s, 5 s, 10 s, 20 s, then every 30 s.
+pub fn retry_delay(attempt: u32) -> Duration {
+    Duration::from_secs(match attempt {
+        0 | 1 => 2,
+        2 => 5,
+        3 => 10,
+        4 => 20,
+        _ => 30,
+    })
+}
 const TELEMETRY_QUEUE_CAPACITY: usize = 8;
 const DEFAULT_DEATH_LINK_REBOUND_SECONDS: u64 = 30;
 
@@ -159,6 +181,10 @@ struct SnapshotRequest<'a> {
     shard_check_flags: &'a [i32],
     applied_event_delivery_ids: &'a [String],
     applied_death_link_delivery_ids: &'a [String],
+    /// Anticheat findings (integrity.rs), only when something new was found
+    /// since the last upload the website accepted. Organizers only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    integrity: Option<&'a IntegrityReport>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -221,9 +247,15 @@ pub struct CompetitionRuntime {
     receiver: Option<Receiver<MonitorObservation>>,
     stop: Arc<AtomicBool>,
     worker: Option<thread::JoinHandle<()>>,
+    /// The full settings, once the website has answered (see SharedCompetition).
+    live: SharedCompetition,
 }
 
 impl CompetitionRuntime {
+    /// Reads competition_config.toml. Only the file itself is checked here (no
+    /// network), so a slow or unreachable website can't stop the overlay from
+    /// knowing which seed this is. Connecting happens in start(), with retries.
+    /// The error is only for a missing-or-broken file, never for the network.
     pub fn load(directory: &Path) -> (Self, Option<String>) {
         let path = directory.join("competition_config.toml");
         if !path.exists() {
@@ -236,8 +268,7 @@ impl CompetitionRuntime {
                 toml::from_str::<CompetitionFile>(&source)
                     .map_err(|error| format!("Failed to parse {}: {error}", path.display()))
             })
-            .and_then(|file| validate_settings(file.competition))
-            .and_then(fetch_manifest);
+            .and_then(|file| validate_settings(file.competition));
 
         match settings {
             Ok(settings) => {
@@ -249,6 +280,7 @@ impl CompetitionRuntime {
                         receiver: Some(receiver),
                         stop: Arc::new(AtomicBool::new(false)),
                         worker: None,
+                        live: Arc::new(RwLock::new(None)),
                     },
                     None,
                 )
@@ -264,11 +296,21 @@ impl CompetitionRuntime {
             receiver: None,
             stop: Arc::new(AtomicBool::new(false)),
             worker: None,
+            live: Arc::new(RwLock::new(None)),
         }
     }
 
+    /// The overlay file's settings: which seed and player this copy belongs
+    /// to. Some whenever competition_config.toml is valid, even before (or
+    /// without) a connection. The win flag and shard rules only arrive with
+    /// the website's manifest: see live().
     pub fn settings(&self) -> Option<&CompetitionSettings> {
         self.settings.as_ref()
+    }
+
+    /// The full settings once connected; shared with the game monitor.
+    pub fn live(&self) -> SharedCompetition {
+        self.live.clone()
     }
 
     pub fn sender(&self) -> Option<Sender<MonitorObservation>> {
@@ -282,9 +324,10 @@ impl CompetitionRuntime {
         };
         self.stop.store(false, Ordering::Release);
         let stop = self.stop.clone();
+        let live = self.live.clone();
         self.worker = thread::Builder::new()
             .name("hfam-telemetry".to_string())
-            .spawn(move || upload_loop(settings, receiver, state, stop))
+            .spawn(move || connect_then_upload(settings, live, receiver, state, stop))
             .ok();
     }
 
@@ -372,11 +415,18 @@ fn validate_settings(mut settings: CompetitionSettings) -> Result<CompetitionSet
     Ok(settings)
 }
 
-fn fetch_manifest(settings: CompetitionSettings) -> Result<CompetitionSettings, String> {
-    let client = Client::builder()
-        .timeout(REQUEST_TIMEOUT)
-        .build()
-        .map_err(|error| format!("Could not create the competition HTTP client: {error}"))?;
+/// Why a manifest request failed. `refused` = the website answered and said
+/// no (a 4xx other than "timeout"/"too many requests"), e.g. an old copy of
+/// the seed after downloading it again. Anything else is worth retrying soon.
+struct ManifestError {
+    message: String,
+    refused: bool,
+}
+
+fn fetch_manifest(
+    client: &Client,
+    settings: CompetitionSettings,
+) -> Result<CompetitionSettings, ManifestError> {
     let request = ManifestRequest {
         version: 1,
         action: "manifest",
@@ -390,9 +440,98 @@ fn fetch_manifest(settings: CompetitionSettings) -> Result<CompetitionSettings, 
         .send()
         .and_then(|response| response.error_for_status())
         .and_then(|response| response.json::<ManifestResponse>())
-        .map_err(|error| format!("Could not load the private seed manifest: {error}"))?;
+        .map_err(|error| ManifestError {
+            refused: error.status().is_some_and(|status| {
+                status.is_client_error() && status.as_u16() != 408 && status.as_u16() != 429
+            }),
+            message: format!("Could not load the private seed manifest: {error}"),
+        })?;
 
-    apply_manifest(settings, manifest)
+    apply_manifest(settings, manifest).map_err(|message| ManifestError {
+        message,
+        refused: true,
+    })
+}
+
+/// Sleeps for `delay`, waking every quarter second to see if the overlay is
+/// shutting down. Returns false if it is.
+fn sleep_unless_stopped(delay: Duration, stop: &AtomicBool) -> bool {
+    let until = Instant::now() + delay;
+    while Instant::now() < until {
+        if stop.load(Ordering::Acquire) {
+            return false;
+        }
+        thread::sleep(Duration::from_millis(250));
+    }
+    !stop.load(Ordering::Acquire)
+}
+
+/// The telemetry thread: keeps asking the website for this seed's manifest
+/// until it answers (2 s, 5 s, 10 s, 20 s, then every 30 s), then uploads
+/// progress for the rest of the session. Before this, one failed first
+/// request left the overlay disconnected until the game was restarted.
+fn connect_then_upload(
+    settings: CompetitionSettings,
+    live: SharedCompetition,
+    receiver: Receiver<MonitorObservation>,
+    state: SharedState,
+    stop: Arc<AtomicBool>,
+) {
+    let client = match Client::builder().timeout(REQUEST_TIMEOUT).build() {
+        Ok(client) => client,
+        Err(error) => {
+            debug_log!("[hfam_telemetry] Could not create HTTP client: {error}");
+            return;
+        }
+    };
+
+    let mut attempt = 0u32;
+    let mut last_error_log: Option<Instant> = None;
+    let full = loop {
+        if stop.load(Ordering::Acquire) {
+            return;
+        }
+        match fetch_manifest(&client, settings.clone()) {
+            Ok(full) => break full,
+            Err(error) => {
+                attempt += 1;
+                if let Ok(mut state) = state.write() {
+                    state.site_connected = Some(false); // HUD: NOT CONNECTED
+                }
+                if last_error_log.is_none_or(|logged_at| logged_at.elapsed() >= ERROR_LOG_INTERVAL)
+                {
+                    debug_log!(
+                        "[hfam_telemetry] Connecting failed (try {attempt}), will retry: {}",
+                        error.message
+                    );
+                    last_error_log = Some(Instant::now());
+                }
+                let delay = if error.refused {
+                    REFUSED_RETRY_DELAY
+                } else {
+                    retry_delay(attempt)
+                };
+                if !sleep_unless_stopped(delay, &stop) {
+                    return;
+                }
+            }
+        }
+    };
+
+    debug_log!(
+        "[hfam_telemetry] Connected: seed manifest loaded (after {} failed tries)",
+        attempt
+    );
+    // The website answered with this player's seed, so the connection and the
+    // overlay file both work: show CONNECTED now, on the title screen, rather
+    // than waiting for the first progress upload (which needs a loaded save).
+    if let Ok(mut state) = state.write() {
+        state.site_connected = Some(true);
+    }
+    if let Ok(mut live) = live.write() {
+        *live = Some(full.clone());
+    }
+    upload_loop(full, client, receiver, state, stop);
 }
 
 fn apply_manifest(
@@ -434,18 +573,14 @@ fn apply_manifest(
 
 fn upload_loop(
     settings: CompetitionSettings,
+    client: Client,
     receiver: Receiver<MonitorObservation>,
     state: SharedState,
     stop: Arc<AtomicBool>,
 ) {
-    let client = match Client::builder().timeout(REQUEST_TIMEOUT).build() {
-        Ok(client) => client,
-        Err(error) => {
-            debug_log!("[hfam_telemetry] Could not create HTTP client: {error}");
-            return;
-        }
-    };
     let mut last_error_log: Option<Instant> = None;
+    // The anticheat report revision the website has accepted (0 = none yet).
+    let mut sent_integrity_revision = 0u64;
 
     while !stop.load(Ordering::Acquire) {
         let observation = match receiver.recv_timeout(Duration::from_millis(250)) {
@@ -477,6 +612,12 @@ fn upload_loop(
                 flags
             })
             .unwrap_or_default();
+        // Anticheat findings, if they've changed since the website last took them.
+        let pending_integrity: Option<(IntegrityReport, u64)> =
+            state.read().ok().and_then(|state| {
+                (state.integrity_revision != sent_integrity_revision)
+                    .then(|| (state.integrity.clone(), state.integrity_revision))
+            });
         let request = SnapshotRequest {
             version: 1,
             action: "snapshot",
@@ -492,6 +633,7 @@ fn upload_loop(
             shard_check_flags: &shard_check_flags,
             applied_event_delivery_ids: &applied_event_delivery_ids,
             applied_death_link_delivery_ids: &applied_death_link_delivery_ids,
+            integrity: pending_integrity.as_ref().map(|(report, _)| report),
         };
         let response = client
             .post(&settings.api_url)
@@ -504,6 +646,9 @@ fn upload_loop(
         match response {
             Ok(response) => {
                 last_error_log = None;
+                if let Some((_, revision)) = &pending_integrity {
+                    sent_integrity_revision = *revision;
+                }
                 if let Ok(mut state) = state.write() {
                     state.site_connected = Some(true);
                     state
@@ -584,8 +729,16 @@ mod tests {
     use super::{
         CollectibleDisplayMode, CompetitionFile, DEFAULT_DEATH_LINK_REBOUND_SECONDS,
         ManifestEventFlagMirror, ManifestResponse, ManifestShard, SnapshotResponse, apply_manifest,
-        validate_settings,
+        retry_delay, validate_settings,
     };
+
+    #[test]
+    fn retries_quickly_then_every_thirty_seconds() {
+        let seconds: Vec<u64> = (1..=7)
+            .map(|attempt| retry_delay(attempt).as_secs())
+            .collect();
+        assert_eq!(seconds, [2, 5, 10, 20, 30, 30, 30]);
+    }
 
     #[test]
     fn accepts_database_event_delivery_field_names() {

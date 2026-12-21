@@ -11,7 +11,7 @@ use crossbeam::channel::Sender;
 use crate::{
     er::{death_link::start_death_link_writer, events::start_event_flag_writer},
     overlay::{
-        competition::CompetitionSettings,
+        competition::SharedCompetition,
         config::SharedConfig,
         data::SharedState,
         game_monitor::{MonitorObservation, start_game_monitor},
@@ -45,13 +45,21 @@ impl OverlayRuntime {
         key_item_id: i32,
         poll_ms: u64,
         observation_tx: Option<Sender<MonitorObservation>>,
-        competition: Option<CompetitionSettings>,
+        competition: SharedCompetition,
     ) {
         self.stop();
         self.monitor_stop.store(false, Ordering::Release);
+        // The competition settings usually arrive a moment after this (once
+        // the website answers), so death link starts with the default rebound
+        // time unless they're already here. HFaM doesn't use death link.
         let death_link_rebound_seconds = competition
-            .as_ref()
-            .map(|settings| settings.death_link_rebound_seconds)
+            .read()
+            .ok()
+            .and_then(|settings| {
+                settings
+                    .as_ref()
+                    .map(|settings| settings.death_link_rebound_seconds)
+            })
             .unwrap_or(30);
         self.monitor_thread = Some(start_game_monitor(
             state.clone(),

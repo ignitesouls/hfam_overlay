@@ -479,6 +479,9 @@ try {
     $env:CXXFLAGS = (@($savedCxxFlags, $nativeRebuildFlag) | Where-Object {
         -not [string]::IsNullOrWhiteSpace($_)
     }) -join ' '
+    if (-not $env:HFAM_SEED_KEY) {
+        Write-Warning 'HFAM_SEED_KEY is not set: this DLL will not be able to read seed_data.bin (shard locations).'
+    }
     & cargo build --locked --release --target x86_64-pc-windows-msvc `
         --target-dir $releaseTargetDir
     if ($LASTEXITCODE -ne 0) {

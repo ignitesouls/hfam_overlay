@@ -24,8 +24,12 @@ windows-sys = { version = "0.61.2", features = [
     "Win32_System_Threading",
     "Win32_Storage_FileSystem",
     "Win32_Security",
+    # Window titles, for the anticheat's "mentions Elden Ring" check (integrity.rs).
+    "Win32_UI",
+    "Win32_UI_WindowsAndMessaging",
 ] }
 serde_json = "1.0.145"
+ring = "0.17"
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
 # Reads the Torrent icon (PNG only, to keep the DLL small).
 image = { version = "0.25", default-features = false, features = ["png"] }

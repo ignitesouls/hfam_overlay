@@ -101,6 +101,74 @@ If the competition file is missing, the normal standalone overlay continues to
 work. If Supabase cannot be reached, gameplay and the overlay continue; remote
 values remain at their last confirmed state.
 
+The overlay reads `competition_config.toml` at startup without going online, then
+connects in the background. If the website doesn't answer, it keeps retrying
+(after 2 s, 5 s, 10 s, 20 s, then every 30 s) and the HUD shows NOT CONNECTED
+until it does; there's no need to restart the game. If the website refuses the
+file itself (for example an old copy after the seed was downloaded again), it
+retries once a minute. The found-list is saved under the seed ID from the file,
+so shards picked up while disconnected still count once it connects.
+
+## Shard locations (seed_data.bin)
+
+On Dionysus seeds the shards are handed out by event scripts, so the overlay
+can't work out from the regulation which checks hold them. Instead, Dionysus
+writes `seed_data.bin` into the overlay folder: an encrypted list of the seed's
+shard checks and its O Mother check. The overlay reads it at startup
+(`src/overlay/seed_file.rs`), so the checks summary is exact from the start, and
+sends the list to the website, which counts shards from it. Without the file
+(older seeds), the overlay falls back to the regulation and the found-list.
+
+The file is encrypted with AES-256-GCM so players can't simply open it and read
+where the shards are. The same 32-byte key is used by Dionysus and built into the
+overlay. Because the overlay has to decrypt the file, the key is inside the DLL
+(split in two so it isn't stored as one readable value): this stops casual
+peeking, not a determined reverse engineer.
+
+**The key is never committed.** Both the overlay build and Dionysus read it from
+the `HFAM_SEED_KEY` environment variable: 64 hex characters. To create one
+(once) and save it for your Windows user, in PowerShell:
+
+```powershell
+$bytes = New-Object byte[] 32; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
+$key = -join ($bytes | ForEach-Object { $_.ToString('x2') })
+setx HFAM_SEED_KEY $key
+```
+
+Open a new terminal afterwards so the variable is set. Without it the overlay
+still builds (with a warning) but can't read `seed_data.bin`, and says so in the
+console. If you change the key, rebuild the overlay and regenerate every seed.
+
+File format: `HFAMSD01` (8 bytes), a random 12-byte nonce, then the AES-256-GCM
+ciphertext and 16-byte tag, with `HFAMSD01` as associated data. Decrypted, it's
+UTF-8 JSON: `{"version": 1, "seed": "...", "shard_checks": [...],
+"o_mother_check": ..., "package_files": {...}, "dll_files": [...]}`, where each
+flag is the check's `flag_id` in `data/engus/2v2_dlc_checks.json`,
+`package_files` maps every file in the seed's `package` folder (relative path)
+to its SHA-256, and `dll_files` lists every DLL the seed ships (relative to the
+seed folder). The last two are optional and used by the anticheat.
+
+## Anticheat
+
+When a player has a personal `competition_config.toml`, the overlay runs light
+cheat checks in the background (`src/overlay/integrity.rs`) and sends what it
+finds with its progress uploads. Organizers see it in the website's Admin tab;
+the overlay never shows it. It checks:
+
+- the game's debug switches (no death, one shot, infinite stamina...), the same
+  ones speedfog-racing watches;
+- the game speed being changed while the overlay's speed key is off;
+- a debugger attached to the game;
+- DLLs loaded into the game from outside Windows, the game folder and the seed
+  (cheat tools by name, harmless overlays such as Steam or Discord, or unknown);
+- programs that are cheat tools by name, or whose window title mentions Elden
+  Ring (browsers, Discord, OBS, LiveSplit and Steam are ignored);
+- every file in the seed's `package` folder against the hashes in
+  `seed_data.bin`, once at startup.
+
+Only names are sent, never anything else about the player's PC. It stops casual
+cheating; anything running inside the game can be worked around.
+
 ## The HUD
 
 A panel in the top-right corner (dark and see-through, gold edges):
@@ -206,7 +274,7 @@ flag = 1056458990
 corner = "bottom-left"
 size = 64
 margin = [40, 498]        # right above the summoning-monument icon (1080p pixels)
-opacity = 0.5
+opacity = 1.0             # 1.0 = solid, 0.5 = half see-through
 ```
 
 The original way is kept for reference and still works with
@@ -256,6 +324,8 @@ Add `-Zip` to create a distributable archive as well:
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-release.ps1 -Zip
 ```
+
+Set `HFAM_SEED_KEY` first (see [Shard locations](#shard-locations-seed_databin)); the script warns if it's missing.
 
 The script runs `cargo build --locked --release --target x86_64-pc-windows-msvc`. It copies every file and directory under `dist/` into the output folder, then adds the compiled `hfam_overlay.dll`. The required packaged layout includes `overlay_config.toml`, the localized `data/` tree, and `hfam_overlay.dll`.
 

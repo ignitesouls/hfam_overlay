@@ -480,6 +480,7 @@ dependencies = [
  "image",
  "imgui",
  "reqwest",
+ "ring",
  "serde",
  "serde_json",
  "toml",

@@ -55,9 +55,20 @@ pub struct AppState {
     /// Whether you have O Mother, for the checks summary. None = the overlay
     /// can't tell (no `[summary]` O Mother setting, or not loaded yet).
     pub o_mother_owned: Option<bool>,
-    /// This seed's shard checks, read from its regulation (overlay/seed_items.rs).
-    /// None until read, or if the regulation couldn't be read.
+    /// This seed's shard checks: from seed_data.bin if the seed has one
+    /// (overlay/seed_file.rs), otherwise read from its regulation
+    /// (overlay/seed_items.rs). None until known, or if neither worked.
     pub shard_checks: Option<Vec<i32>>,
+    /// True when `shard_checks` and `o_mother_check` came from seed_data.bin:
+    /// they're exact, so the regulation reading doesn't replace them.
+    pub shard_checks_from_file: bool,
+    /// True while the overlay's own speed key is on (ui.rs). The anticheat
+    /// (integrity.rs) only reports a changed game speed when this is off.
+    pub overlay_speed_on: bool,
+    /// Anticheat findings (integrity.rs), sent to the website by
+    /// competition.rs whenever `integrity_revision` changes. Never shown.
+    pub integrity: crate::overlay::integrity::IntegrityReport,
+    pub integrity_revision: u64,
     /// The check that gives O Mother in this seed, if the regulation says.
     pub o_mother_check: Option<i32>,
     /// Checks where the found-list (overlay/found.rs) credited a shard: sent
