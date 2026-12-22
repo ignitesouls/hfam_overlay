@@ -132,21 +132,23 @@ const KNOWN_OVERLAY_DLLS: &[&str] = &[
     "specialk",
 ];
 
-/// Parts of program names that are cheat or memory tools (lower case).
+/// Parts of program names that are cheat or memory tools. Written in lower
+/// case with no spaces, "-", "_" or "." because names are squashed the same
+/// way before comparing: "Elden Ring Debug Tool.exe" becomes
+/// "eldenringdebugtoolexe", which contains "eldenringdebugtool".
 const CHEAT_PROGRAMS: &[&str] = &[
-    "cheatengine",
-    "cheat engine",
-    "tarnishedtool",
-    "practice_tool",
-    "practice-tool",
-    "erdebugtool",
-    "eldenringdebugtool",
+    "cheatengine",        // Cheat Engine.exe, cheatengine-x86_64.exe
+    "ertool",             // anything with "ertool" in the name
+    "tarnishedtool",      // TarnishedTool.exe
+    "practicetool",       // jdsd_er_practice_tool.exe and other practice tools
+    "erdebugtool",        // ER Debug Tool
+    "eldenringdebugtool", // Elden Ring Debug Tool.exe
     "x64dbg",
     "x32dbg",
     "x96dbg",
     "ollydbg",
     "windbg",
-    "dbgx.shell",
+    "dbgxshell",
     "wemod",
     "artmoney",
     "reclass",
@@ -545,8 +547,14 @@ fn related_programs() -> Vec<Finding> {
 }
 
 fn is_cheat_program(name: &str) -> bool {
-    let lower = name.to_lowercase();
-    CHEAT_PROGRAMS.iter().any(|part| lower.contains(part))
+    // Lower case, then drop spaces, "-", "_" and "." so that
+    // "Cheat Engine.exe", "cheat-engine" and "cheatengine" all look the same.
+    let squashed: String = name
+        .to_lowercase()
+        .chars()
+        .filter(|c| !matches!(c, ' ' | '-' | '_' | '.'))
+        .collect();
+    CHEAT_PROGRAMS.iter().any(|part| squashed.contains(part))
 }
 
 fn mentions_elden_ring(title: &str) -> bool {
@@ -791,6 +799,13 @@ mod tests {
         assert!(is_cheat_program("cheatengine-x86_64-SSE4-AVX2.exe"));
         assert!(is_cheat_program("ELDEN RING v1.16 Plus 30 Trainer.exe"));
         assert!(!is_cheat_program("LiveSplit.exe"));
+        assert!(is_cheat_program("jdsd_er_practice_tool.exe"));
+        assert!(is_cheat_program("Elden Ring Debug Tool.exe"));
+        assert!(is_cheat_program("TarnishedTool.exe"));
+        assert!(is_cheat_program("my_ertool_v2.exe"));
+        assert!(is_cheat_program("Cheat Engine.exe"));
+        assert!(!is_cheat_program("eldenring.exe"));
+        assert!(!is_cheat_program("Discord.exe"));
         assert!(mentions_elden_ring("Elden Ring Debug Tool"));
         assert!(mentions_elden_ring("save - eldenring_save_editor"));
         assert!(!mentions_elden_ring("eldentrans - Visual Studio Code"));
