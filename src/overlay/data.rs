@@ -80,6 +80,14 @@ pub struct AppState {
     /// The last quit-out penalty: when it was added, and how much (ms).
     /// The HUD shows it for a few seconds.
     pub last_quit_out_penalty: Option<(std::time::Instant, u32)>,
+    /// The characters that belong to this seed (overlay/run_character.rs).
+    /// Loaded in ui.rs; the game monitor takes it when it starts.
+    pub run_characters: Option<crate::overlay::run_character::RunCharacters>,
+    /// The website said the loaded character isn't from this run (HUD: WRONG CHARACTER).
+    pub wrong_character: bool,
+    /// The website recognised a character we didn't know: the name we sent,
+    /// and the name it knows it by.
+    pub accepted_character: Option<(String, Option<String>)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

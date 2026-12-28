@@ -244,9 +244,18 @@ when you load in, and each new item you pick up.
 
 Put a key in `[input] toggle_speed` (there's none by default) to switch the
 game between normal speed and `[speed] multiplier` (2.0 = twice as fast). The
-HUD shows `2X SPEED` next to the status while it's on. It only works in
-practice seeds (no `competition_config.toml`) unless `[speed] allow_in_races =
-true`. Same game setting as EldenRingTool's game speed buttons.
+HUD shows `2X SPEED` next to the status while it's on. It only works on
+practice seeds, never on official or playoff ones. The website says which kind a
+seed is, so no setting can change it (an offline copy, which never uploads, can
+use it too). Same game setting as EldenRingTool's game speed buttons.
+
+## The run's character
+
+Loading an old character by accident ("Continue" on the title screen) doesn't
+touch the run. The overlay remembers the characters that started on this seed in
+`hfam_characters.txt`, next to the DLL (`src/overlay/run_character.rs`), and names
+the loaded one in every upload. If the website answers that it isn't part of the
+run, the HUD shows `WRONG CHARACTER · NOT UPLOADING` until the right one is loaded.
 
 ## Quit-out penalty
 

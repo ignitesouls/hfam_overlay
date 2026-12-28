@@ -18,5 +18,6 @@ pub mod view_model;
 pub mod checks_menu;
 pub mod found;
 pub mod quit_out;
+pub mod run_character;
 pub mod seed_file;
 pub mod seed_items;

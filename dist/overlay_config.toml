@@ -201,9 +201,8 @@ log_new_items=false
 [speed]
 # How fast [input] toggle_speed makes the game: 2.0 = twice as fast (0.1 to 10).
 # The HUD shows "2X SPEED" next to the status while it's on.
+# The speed key only works on practice seeds. The website says which ones those are.
 multiplier=2.0
-# false = the speed key only works in practice seeds (no competition_config.toml).
-allow_in_races=false
 
 [penalty]
 # Added to your in-game time each time you quit out to the main menu and load

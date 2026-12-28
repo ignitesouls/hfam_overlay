@@ -5,9 +5,9 @@
 //!   │ [logo]  HFAM SEED 7                      │
 //!   │         ● UNDERWORLD CONNECTED           │
 //!   │ ┌ YOU ──────────────┐ ┌ TEAM ──────────┐ │
-//!   │ │ IGT       1:11:30 │ │ SHARDS     5/8 │ │
-//!   │ │ SHARDS          3 │ │ CHECKS      57 │ │
-//!   │ │ DEATHS          4 │ │                │ │
+//!   │ │ IGT       1:11:30 │ │ CHECKS      27 │ │
+//!   │ │ SHARDS        2/3 │ │ SHARDS    9/18 │ │
+//!   │ │ DEATHS          4 │ │ DEATHS       7 │ │
 //!   │ └───────────────────┘ └────────────────┘ │
 //!   └──────────────────────────────────────────┘
 //!
@@ -80,6 +80,8 @@ pub enum HudStatus {
     Connecting,
     /// The last upload failed.
     NotConnected,
+    /// Connected, but the loaded character isn't from this run.
+    WrongCharacter,
     /// No competition_config.toml: a practice/training seed, played offline.
     Offline,
     /// competition_config.toml is there but can't be used (details in the console).
@@ -94,6 +96,7 @@ impl HudStatus {
             Self::Connected => ("UNDERWORLD CONNECTED", GREEN),
             Self::Connecting => ("CONNECTING...", MUTED),
             Self::NotConnected => ("NOT CONNECTED \u{b7} NOT UPLOADING", RED),
+            Self::WrongCharacter => ("WRONG CHARACTER \u{b7} NOT UPLOADING", AMBER),
             Self::Offline => ("OFFLINE MODE", MUTED),
             Self::OverlayFileProblem => ("OVERLAY FILE PROBLEM \u{b7} SEE CONSOLE", AMBER),
             Self::SettingsError => ("SETTINGS ERROR \u{b7} PRESS = FOR DETAILS", RED),
@@ -108,11 +111,14 @@ pub struct HudValues {
     pub your_igt: String,
     /// True once you've finished: Your IGT is frozen and drawn in the finished colour.
     pub finished: bool,
+    /// "2/3": your shards / the shards one player needs for Enir-Ilim.
     pub your_shards: String,
     pub your_deaths: String,
-    /// "5/8": shards the team has found / shards the seed requires.
+    /// "9/18": shards the team has found / shards the seed requires.
     pub team_shards: String,
     pub team_checks: String,
+    /// Both players' deaths added together.
+    pub team_deaths: String,
     /// Offline mode: the right-hand card shows this seed's checks (done and
     /// left, from the overlay's own check list) instead of the team.
     pub offline: bool,
@@ -133,6 +139,9 @@ pub fn format_igt(milliseconds: u64) -> String {
     let (hours, remainder) = (total_seconds / 3_600, total_seconds % 3_600);
     format!("{hours}:{:02}:{:02}", remainder / 60, remainder % 60)
 }
+
+/// The shards each player needs in their own game to enter Enir-Ilim.
+pub const SHARDS_PER_PLAYER: u32 = 3;
 
 /// "5/8" when the seed has a shard requirement, otherwise just "5".
 pub fn format_shards(found: u32, required: Option<u32>) -> String {
@@ -564,8 +573,9 @@ pub fn draw(
                 if values.solo { "SOLO" } else { "TEAM" },
                 team,
                 vec![
-                    ("SHARDS", values.team_shards.as_str(), config.value_color),
                     ("CHECKS", values.team_checks.as_str(), config.value_color),
+                    ("SHARDS", values.team_shards.as_str(), config.value_color),
+                    ("DEATHS", values.team_deaths.as_str(), config.value_color),
                 ],
             )
         },

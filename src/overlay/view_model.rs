@@ -422,6 +422,7 @@ mod tests {
             collectible_display_mode: CollectibleDisplayMode::Both,
             death_link_enabled: false,
             death_link_rebound_seconds: 30,
+            is_practice: false,
         };
 
         let model = OverlayViewModel::build_with_competition(

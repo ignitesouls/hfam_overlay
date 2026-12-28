@@ -109,6 +109,10 @@ pub struct CompetitionSettings {
     pub death_link_enabled: bool,
     #[serde(default = "default_death_link_rebound_seconds")]
     pub death_link_rebound_seconds: u64,
+    /// A practice seed (the 2x speed key works). Only the website can say so:
+    /// "skip" means it's never read from the player's file.
+    #[serde(skip)]
+    pub is_practice: bool,
 }
 
 #[derive(Deserialize)]
@@ -131,6 +135,9 @@ struct ManifestRequest<'a> {
 struct ManifestResponse {
     version: u8,
     seed_id: String,
+    /// "practice", "official" or "playoff" (older websites don't send it).
+    #[serde(default)]
+    race_kind: Option<String>,
     win_condition_flag: i32,
     required_unique_shards: Option<u32>,
     #[serde(default)]
@@ -168,6 +175,10 @@ struct SnapshotRequest<'a> {
     action: &'static str,
     assignment_id: &'a str,
     seed_id: &'a str,
+    /// Which character is loaded, and whether it started on this seed
+    /// (overlay/run_character.rs).
+    character_key: &'a str,
+    character_started_here: bool,
     active_event_flags: &'a [i32],
     active_check_flags: &'a [i32],
     active_mirror_flags: &'a [i32],
@@ -214,6 +225,9 @@ struct SnapshotResponse {
     combined_current_igt_ms: Option<u64>,
     combined_check_count: Option<u32>,
     combined_death_count: Option<u32>,
+    /// The name the website knows this character by.
+    #[serde(default)]
+    character_key: Option<String>,
     /// Added Dec 2026 (older websites don't send them, hence the defaults).
     #[serde(default)]
     teammate_check_flags: Vec<i32>,
@@ -544,6 +558,7 @@ fn apply_manifest(
         );
     }
 
+    settings.is_practice = manifest.race_kind.as_deref() == Some("practice");
     settings.win_condition_flag = manifest.win_condition_flag;
     settings.required_unique_shards = manifest.required_unique_shards;
     settings.required_unique_great_runes = manifest.required_unique_great_runes;
@@ -623,6 +638,8 @@ fn upload_loop(
             action: "snapshot",
             assignment_id: &settings.assignment_id,
             seed_id: &settings.seed_id,
+            character_key: &observation.character_key,
+            character_started_here: observation.character_started_here,
             active_event_flags: &observation.active_event_flags,
             active_check_flags: &observation.active_boss_flags,
             active_mirror_flags: &observation.active_mirror_flags,
@@ -651,6 +668,12 @@ fn upload_loop(
                 }
                 if let Ok(mut state) = state.write() {
                     state.site_connected = Some(true);
+                    state.wrong_character = false;
+                    if !observation.character_started_here {
+                        // It took a character we didn't know: remember it.
+                        state.accepted_character =
+                            Some((observation.character_key.clone(), response.character_key));
+                    }
                     state
                         .applied_event_delivery_ids
                         .retain(|delivery_id| !applied_event_delivery_ids.contains(delivery_id));
@@ -710,8 +733,13 @@ fn upload_loop(
                 }
             }
             Err(error) => {
+                // 412 = the website is there, but this character isn't from this run.
+                let wrong_character = error
+                    .status()
+                    .is_some_and(|status| status.as_u16() == 412);
                 if let Ok(mut state) = state.write() {
-                    state.site_connected = Some(false);
+                    state.site_connected = Some(wrong_character);
+                    state.wrong_character = wrong_character;
                 }
                 let should_log = last_error_log
                     .is_none_or(|logged_at| logged_at.elapsed() >= ERROR_LOG_INTERVAL);
@@ -821,6 +849,7 @@ seed_id = "seed"
             ManifestResponse {
                 version: 1,
                 seed_id: "seed".to_string(),
+                race_kind: Some("practice".to_string()),
                 win_condition_flag: 20_010_800,
                 required_unique_shards: Some(17),
                 required_unique_great_runes: Some(2),

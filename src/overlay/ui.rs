@@ -20,12 +20,16 @@ use crate::{
         embedded_font::EMBEDDED_FONT,
         found::{FoundAt, FoundTracker, Observation},
         game_monitor::is_great_rune_flag,
-        hud::{self, HUD_FONT, HUD_FONT_SIZES, HudStatus, HudValues, format_igt, format_shards},
+        hud::{
+            self, HUD_FONT, HUD_FONT_SIZES, HudStatus, HudValues, SHARDS_PER_PLAYER, format_igt,
+            format_shards,
+        },
         icons::{LoadedIcon, load_png},
         input::InputController,
         integrity,
         layout::normalize_swap_chain_framebuffer_scale,
         quit_out::format_penalty,
+        run_character::RunCharacters,
         runtime::OverlayRuntime,
         seed_file,
         style::{apply_common_config, apply_runtime_font_scale, apply_style_config},
@@ -40,6 +44,7 @@ fn hud_status(
     competition_error: bool,
     has_competition: bool,
     site_connected: Option<bool>,
+    wrong_character: bool,
 ) -> HudStatus {
     if config_error {
         HudStatus::SettingsError
@@ -50,6 +55,7 @@ fn hud_status(
         HudStatus::Offline
     } else {
         match site_connected {
+            Some(true) if wrong_character => HudStatus::WrongCharacter,
             Some(true) => HudStatus::Connected,
             Some(false) => HudStatus::NotConnected,
             None => HudStatus::Connecting,
@@ -392,6 +398,15 @@ impl ImguiRenderLoop for EROverlayUi {
 
         let flag_ids = self.boss_panel.flag_ids();
         debug_log!("[hfam_overlay] Loaded {} boss flags", flag_ids.len());
+        // The characters that started on this seed (overlay/run_character.rs).
+        if let Ok(mut state) = self.state.write() {
+            let seed_id = self
+                .competition
+                .settings()
+                .map_or("", |settings| settings.seed_id.as_str());
+            let folder = get_dll_directory().unwrap_or_default();
+            state.run_characters = Some(RunCharacters::load(&folder, seed_id));
+        }
         self.competition.start(self.state.clone());
         self.runtime.start(
             self.state.clone(),
@@ -456,8 +471,16 @@ impl ImguiRenderLoop for EROverlayUi {
             .as_deref()
             .map(|config| config.speed)
             .unwrap_or_default();
-        // Without allow_in_races, only practice seeds (no overlay file) may speed up.
-        let speed_allowed = speed.allow_in_races || self.competition.settings().is_none();
+        // Practice seeds only: the website says what kind of seed this is, so no
+        // setting can change it. An offline copy never uploads, so it may too.
+        let speed_allowed = match self.competition.settings() {
+            None => true,
+            Some(_) => self
+                .competition
+                .live()
+                .read()
+                .is_ok_and(|live| live.as_ref().is_some_and(|seed| seed.is_practice)),
+        };
         if self.input.speed_requested(ui) {
             if speed_allowed {
                 self.speed_on = !self.speed_on;
@@ -466,12 +489,15 @@ impl ImguiRenderLoop for EROverlayUi {
                 }
                 debug_log!("[speed] Faster game speed on -> {}", self.speed_on);
             } else {
-                self.notice = Some((Instant::now(), "SPEED KEY IS OFF IN RACES".to_string()));
-                debug_log!("[speed] Refused: races need [speed] allow_in_races = true");
+                self.notice = Some((
+                    Instant::now(),
+                    "SPEED KEY IS FOR PRACTICE SEEDS".to_string(),
+                ));
+                debug_log!("[speed] Refused: not a practice seed, or not connected yet");
             }
         }
         if self.speed_on && !speed_allowed {
-            // The settings changed while it was on.
+            // It was on before we knew what kind of seed this is.
             self.speed_on = false;
             try_set_game_speed(1.0);
         }
@@ -655,24 +681,34 @@ impl ImguiRenderLoop for EROverlayUi {
                         self.competition_error.is_some(),
                         settings.is_some(),
                         site_connected,
+                        // Only while a character is loaded, not on the title screen.
+                        state.is_some_and(|state| {
+                            state.wrong_character && state.current_block_id.is_some()
+                        }),
                     ),
                     your_igt: format_igt(finish.unwrap_or(u64::from(in_game_time))),
                     finished: finish.is_some(),
                     // The website's count once connected; until then, the Kindling in your inventory.
-                    your_shards: state
-                        .map_or(0, |state| {
+                    your_shards: format_shards(
+                        state.map_or(0, |state| {
                             if connected {
                                 state.player_shard_count
                             } else {
                                 state.key_item_quantity
                             }
-                        })
-                        .to_string(),
+                        }),
+                        Some(SHARDS_PER_PLAYER),
+                    ),
                     your_deaths: state.map_or(0, |state| state.death_count).to_string(),
                     team_shards: team(state.map(|state| {
                         format_shards(state.team_unique_shard_count, state.required_unique_shards)
                     })),
                     team_checks: team(state.map(|state| state.team_unique_check_count.to_string())),
+                    team_deaths: team(
+                        state
+                            .and_then(|state| state.combined_death_count)
+                            .map(|deaths| deaths.to_string()),
+                    ),
                     offline: settings.is_none(),
                     solo: connected && state.is_some_and(|state| state.solo_run),
                     checks_done: checks_done.to_string(),

@@ -25,6 +25,7 @@ use crate::{
         config::{ConfigSnapshot, SharedConfig, TorrentTrigger, VictoryCondition},
         data::SharedState,
         quit_out::QuitOutDetector,
+        run_character::RunCharacters,
         seed_items::find_seed_items,
         victory::VictoryTracker,
     },
@@ -242,6 +243,10 @@ pub struct MonitorObservation {
     pub check_count: u32,
     pub shard_count: u32,
     pub observed_at: SystemTime,
+    /// Which character this is, and whether it started on this seed
+    /// (overlay/run_character.rs).
+    pub character_key: String,
+    pub character_started_here: bool,
 }
 
 #[cfg(test)]
@@ -266,6 +271,8 @@ fn build_monitor_observation(
         check_count,
         shard_count: 0,
         observed_at,
+        character_key: String::new(),
+        character_started_here: true,
     }
 }
 
@@ -312,6 +319,9 @@ fn build_competition_observation(
         death_count,
         shard_count,
         observed_at,
+        // Filled in just before sending.
+        character_key: String::new(),
+        character_started_here: false,
     }
 }
 
@@ -401,6 +411,14 @@ pub fn start_game_monitor(
         let mut next_goods_scan = Instant::now();
         // [penalty]: spots quit-outs (overlay/quit_out.rs).
         let mut quit_outs = QuitOutDetector::default();
+        // Which characters belong to this seed (overlay/run_character.rs).
+        // Offline (no overlay file), any character may play: nothing is sent.
+        let mut run_characters = write_unpoisoned(&state)
+            .run_characters
+            .take()
+            .unwrap_or_default();
+        let offline = observation_tx.is_none();
+        let mut last_character = String::new();
         // What each check gives, read once from the seed's regulation
         // (er/regulation.rs), and the O Mother setting it was last worked out for.
         let mut regulation: Option<RegulationItems> = None;
@@ -511,7 +529,15 @@ pub fn start_game_monitor(
             let igt_while_loaded = game_data
                 .filter(|_| player_is_loaded)
                 .map(|snapshot| snapshot.play_time_ms);
-            if quit_outs.observe(igt_while_loaded) {
+            run_characters.observe_time(cycle_started, igt_while_loaded);
+            if matches!(run_characters.loaded(), Some((_, false))) {
+                // Not one of ours, unless the website has just recognised it.
+                let accepted = write_unpoisoned(&state).accepted_character.take();
+                if let Some((sent, answered)) = accepted {
+                    run_characters.accepted(cycle_started, &sent, answered.as_deref());
+                }
+            }
+            if quit_outs.observe(igt_while_loaded) && (offline || run_characters.is_ours()) {
                 if penalty.quit_out_ms == 0 || victory.is_complete() {
                     debug_log!("[penalty] Quit-out detected; no penalty (off, or finished)");
                 } else if let Some(new_igt) = add_to_igt(penalty.quit_out_ms) {
@@ -664,6 +690,35 @@ pub fn start_game_monitor(
             };
             match flag_cache.sample(cycle_started) {
                 Ok(sample) => {
+                    // Now the checks are read: is this the character we think it is?
+                    if player_is_loaded {
+                        let done = boss_flag_ids
+                            .iter()
+                            .copied()
+                            .filter(|flag| sample.values.get(flag).copied().unwrap_or(false))
+                            .collect::<Vec<_>>();
+                        let all_read = !sample
+                            .unresolved
+                            .iter()
+                            .any(|flag| boss_flag_ids.contains(flag));
+                        run_characters.observe_checks(cycle_started, &done, all_read);
+                    }
+                    let character = run_characters
+                        .loaded()
+                        .map(|(key, ours)| (key.to_string(), ours));
+                    if let Some((key, _)) = &character
+                        && *key != last_character
+                    {
+                        // Another character: its win is its own.
+                        last_character.clone_from(key);
+                        victory = VictoryTracker::new(
+                            configured.condition.clone(),
+                            boss_flag_ids.iter().copied(),
+                        );
+                    }
+                    // A win only counts for a character from this run.
+                    let player_game_time = player_game_time
+                        .filter(|_| offline || matches!(character, Some((_, true))));
                     match observe_if_current(
                         &config,
                         configured.revision,
@@ -701,8 +756,17 @@ pub fn start_game_monitor(
                                     quantity,
                                     SystemTime::now(),
                                 );
-                                let _ = sender.try_send(observation);
-                                next_telemetry = cycle_started + TELEMETRY_INTERVAL;
+                                // For a moment after a load we're still making sure which
+                                // character this is, so nothing is sent yet. The website
+                                // ignores characters that aren't from this run.
+                                if let Some((key, ours)) = &character {
+                                    let _ = sender.try_send(MonitorObservation {
+                                        character_key: key.clone(),
+                                        character_started_here: *ours,
+                                        ..observation
+                                    });
+                                    next_telemetry = cycle_started + TELEMETRY_INTERVAL;
+                                }
                             }
                             for (flag_id, value) in sample.values {
                                 if is_great_rune_flag(flag_id) {
