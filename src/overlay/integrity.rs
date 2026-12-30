@@ -11,13 +11,19 @@
 //!   - A debugger attached to the game.
 //!   - DLLs loaded into the game that aren't from Windows, the game folder or
 //!     the seed (cheat tools by name; otherwise "unknown"). Overlays such as
-//!     Steam, Discord, OBS and RTSS are noted as harmless.
+//!     Steam, Discord, OBS and RTSS are noted as harmless, and so are
+//!     antivirus programs and LiveSplit, if they're in their own folder.
+//!   - Mod loaders in the game folder: files named after one of Windows' own
+//!     DLLs, such as dinput8.dll.
 //!   - Programs related to Elden Ring: cheat tools by name, and any program
 //!     whose window title mentions Elden Ring (browsers, Discord, OBS,
 //!     LiveSplit and Steam are ignored). Nothing else about the PC is sent.
 //!   - Every file in the seed's package folder against the hashes Dionysus
 //!     recorded in seed_data.bin (changed, missing or added files), once,
-//!     when the game starts.
+//!     when the game starts. The same for the `mods` folder, except that
+//!     missing files are fine there: the website lets players leave them out.
+//!   - Which mods me3 really loaded, whatever profile it was started with
+//!     (me3_mods.rs).
 //!
 //! It's light on purpose: anything inside the game can be worked around by
 //! a determined cheater. It catches the easy, opportunistic kind.
@@ -60,7 +66,14 @@ use windows_sys::Win32::{
     },
 };
 
-use crate::{debug_log, er::speed::try_get_game_speed, overlay::data::SharedState};
+use crate::{
+    debug_log,
+    er::speed::try_get_game_speed,
+    overlay::{
+        data::SharedState,
+        me3_mods::{Me3Report, Me3Watch},
+    },
+};
 
 /// How often the debug switches and game speed are read.
 const FAST_INTERVAL: Duration = Duration::from_millis(500);
@@ -132,6 +145,36 @@ const KNOWN_OVERLAY_DLLS: &[&str] = &[
     "specialk",
 ];
 
+/// Harmless DLLs that other programs load into games: the exact name, and part
+/// of the folder it belongs in (lower case; "" = any folder). The folder
+/// matters: a cheat renamed to "mpoav.dll" is still "unknown" anywhere else.
+const KNOWN_DLLS: &[(&str, &str)] = &[
+    ("mpoav.dll", "\\windows defender\\"), // Microsoft Defender
+    ("aswamsi.dll", "\\avast software\\"), // Avast antivirus
+    ("aswhook.dll", "\\avast software\\"),
+    ("aswamsi.dll", "\\avg\\"), // AVG antivirus, made by Avast
+    ("aswhook.dll", "\\avg\\"),
+    ("soulmods_x64.dll", ""), // SoulSplitter, LiveSplit's plugin for the in-game time
+];
+
+/// Windows' own DLLs that mod loaders are often named after. The game looks in
+/// its own folder first, so a file with one of these names there is loaded
+/// instead of the real one. Elden Ring doesn't come with any of them.
+const LOADER_DLLS: &[&str] = &[
+    "dinput8.dll",
+    "version.dll",
+    "winmm.dll",
+    "winhttp.dll",
+    "wininet.dll",
+    "dsound.dll",
+    "dxgi.dll",
+    "d3d11.dll",
+    "d3d12.dll",
+    "xinput1_3.dll",
+    "xinput1_4.dll",
+    "xinput9_1_0.dll",
+];
+
 /// Parts of program names that are cheat or memory tools. Written in lower
 /// case with no spaces, "-", "_" or "." because names are squashed the same
 /// way before comparing: "Elden Ring Debug Tool.exe" becomes
@@ -190,6 +233,9 @@ pub struct IntegrityReport {
     pub modules: Vec<Finding>,
     pub processes: Vec<Finding>,
     pub package: PackageReport,
+    /// The `mods` folder (the winter look). `missing` is always empty here.
+    pub mods: PackageReport,
+    pub me3: Me3Report,
     /// "ok", "missing" or "unreadable".
     pub seed_data: &'static str,
 }
@@ -201,6 +247,10 @@ pub struct Finding {
     /// Modules: "cheat_tool", "unknown" or "known_overlay".
     /// Programs: "cheat_tool" or "mentions_elden_ring".
     pub kind: &'static str,
+    /// Where a DLL that isn't known to be harmless is, so organizers can tell
+    /// what it belongs to. The Windows user name is left out (see `shareable_folder`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
 }
 
 /// The package folder against Dionysus' hashes.
@@ -223,6 +273,12 @@ pub struct SeedInfo {
     pub seed_dir: PathBuf,
     /// Package files and their SHA-256, relative to `package`, from seed_data.bin.
     pub package_files: BTreeMap<String, String>,
+    /// The same for the `mods` folder.
+    pub mod_files: BTreeMap<String, String>,
+    /// Everything the seed's Mod Engine profile loads, relative to the seed
+    /// folder, and the profile's SHA-256. Empty and None for older seeds.
+    pub profile_paths: Vec<String>,
+    pub profile_sha256: Option<String>,
     /// DLLs the seed ships, relative to the seed folder. Empty = not listed.
     pub dll_files: BTreeSet<String>,
     /// "ok", "missing" or "unreadable".
@@ -231,40 +287,53 @@ pub struct SeedInfo {
 
 /// Starts the checks in the background. Runs until the game closes.
 pub fn start(state: SharedState, seed: SeedInfo) {
+    let not_checked_yet = |files: &BTreeMap<String, String>| PackageReport {
+        status: if files.is_empty() {
+            "no_list"
+        } else {
+            "pending"
+        },
+        ..Default::default()
+    };
     let report = Arc::new(Mutex::new(IntegrityReport {
         seed_data: seed.seed_data,
-        package: PackageReport {
-            status: if seed.package_files.is_empty() {
-                "no_list"
-            } else {
-                "pending"
-            },
-            ..Default::default()
-        },
+        package: not_checked_yet(&seed.package_files),
+        mods: not_checked_yet(&seed.mod_files),
         ..Default::default()
     }));
     publish(&state, &report);
 
-    // The package check reads every file once, so it gets its own thread.
-    if !seed.package_files.is_empty() {
+    // Checking the files reads each one once, so it gets its own thread.
+    if !seed.package_files.is_empty() || !seed.mod_files.is_empty() {
         let state = state.clone();
         let report = report.clone();
         let package_dir = seed.seed_dir.join("package");
-        let expected = seed.package_files.clone();
+        let mods_dir = seed.seed_dir.join("mods");
+        let package_files = seed.package_files.clone();
+        let mod_files = seed.mod_files.clone();
         let _ = thread::Builder::new()
             .name("hfam-integrity-files".to_string())
             .spawn(move || {
                 lower_priority();
                 let started = Instant::now();
-                let package = check_package(&package_dir, &expected);
+                if !package_files.is_empty() {
+                    let package = check_package(&package_dir, &package_files);
+                    if let Ok(mut current) = report.lock() {
+                        current.package = package;
+                    }
+                    publish(&state, &report);
+                }
+                if !mod_files.is_empty() {
+                    let mods = check_mods(&mods_dir, &mod_files);
+                    if let Ok(mut current) = report.lock() {
+                        current.mods = mods;
+                    }
+                    publish(&state, &report);
+                }
                 debug_log!(
-                    "[integrity] Package checked in {:.1} s",
+                    "[integrity] Files checked in {:.1} s",
                     started.elapsed().as_secs_f32()
                 );
-                if let Ok(mut current) = report.lock() {
-                    current.package = package;
-                }
-                publish(&state, &report);
             });
     }
 
@@ -273,6 +342,11 @@ pub fn start(state: SharedState, seed: SeedInfo) {
         .spawn(move || {
             lower_priority();
             let expected_dirs = expected_module_dirs(&seed.seed_dir);
+            let mut me3 = Me3Watch::new(
+                &seed.seed_dir,
+                &seed.profile_paths,
+                seed.profile_sha256.as_deref(),
+            );
             let mut next_slow = Instant::now() + FIRST_SLOW_CHECK;
             let mut speed_off_normal_since: Option<Instant> = None;
             loop {
@@ -318,6 +392,8 @@ pub fn start(state: SharedState, seed: SeedInfo) {
                                 .map(|kind| Finding {
                                     name: file_name(&path),
                                     kind,
+                                    folder: (kind != "known_overlay")
+                                        .then(|| shareable_folder(&path)),
                                 })
                         }) {
                             if !current.modules.contains(&finding) {
@@ -325,6 +401,11 @@ pub fn start(state: SharedState, seed: SeedInfo) {
                                 current.modules.sort();
                                 changed = true;
                             }
+                        }
+                        let loaded_mods = me3.update();
+                        if current.me3 != loaded_mods {
+                            current.me3 = loaded_mods;
+                            changed = true;
                         }
                         for finding in related_programs() {
                             if !current.processes.contains(&finding) {
@@ -479,6 +560,21 @@ fn file_name(path: &str) -> String {
     path.rsplit(['\\', '/']).next().unwrap_or(path).to_string()
 }
 
+/// The folder a DLL is in, without the Windows user name:
+/// "C:\Users\Ann\AppData\Local\Tool\x.dll" → "C:\Users\...\AppData\Local\Tool".
+fn shareable_folder(path: &str) -> String {
+    let mut parts: Vec<&str> = path.split(['\\', '/']).collect();
+    parts.pop(); // the file name
+    if let Some(users) = parts
+        .iter()
+        .position(|part| part.eq_ignore_ascii_case("users"))
+        && let Some(user) = parts.get_mut(users + 1)
+    {
+        *user = "...";
+    }
+    parts.join("\\")
+}
+
 /// Why a loaded DLL is worth noting, or None if it's expected.
 /// `expected_dirs`: Windows and the game folder. DLLs in the seed folder are
 /// expected if seed_data.bin lists them (or lists none at all).
@@ -495,7 +591,11 @@ fn classify_module(
         return Some("cheat_tool");
     }
     if expected_dirs.iter().any(|dir| lower.starts_with(dir)) {
-        return None;
+        // One of Windows' own names is only right in one of Windows' own folders.
+        let from_windows = ["\\system32\\", "\\syswow64\\", "\\winsxs\\"]
+            .iter()
+            .any(|dir| lower.contains(dir));
+        return (LOADER_DLLS.contains(&name) && !from_windows).then_some("unknown");
     }
     let seed_prefix = dir_prefix(&seed_dir.to_string_lossy());
     if let Some(relative) = lower.strip_prefix(&seed_prefix) {
@@ -505,7 +605,11 @@ fn classify_module(
         }
         return Some("unknown");
     }
-    if KNOWN_OVERLAY_DLLS.iter().any(|part| name.contains(part)) {
+    if KNOWN_OVERLAY_DLLS.iter().any(|part| name.contains(part))
+        || KNOWN_DLLS
+            .iter()
+            .any(|(known, folder)| name == *known && lower.contains(folder))
+    {
         return Some("known_overlay");
     }
     Some("unknown")
@@ -525,6 +629,7 @@ fn related_programs() -> Vec<Finding> {
             found.insert(Finding {
                 name: name.clone(),
                 kind: "cheat_tool",
+                folder: None,
             });
         }
     }
@@ -541,6 +646,7 @@ fn related_programs() -> Vec<Finding> {
         found.insert(Finding {
             name: name.clone(),
             kind: "mentions_elden_ring",
+            folder: None,
         });
     }
     found.into_iter().collect()
@@ -646,6 +752,23 @@ fn check_package(package_dir: &Path, expected: &BTreeMap<String, String>) -> Pac
     package_report(changed, missing, added)
 }
 
+/// The same for the `mods` folder, except that files may be missing: players can
+/// leave the winter look out on the website's Settings page, and without a file
+/// the game uses its own.
+fn check_mods(mods_dir: &Path, expected: &BTreeMap<String, String>) -> PackageReport {
+    let mut found = BTreeMap::new();
+    collect_files(mods_dir, mods_dir, &mut found);
+    let present: BTreeMap<String, String> = expected
+        .iter()
+        .filter(|(path, _)| found.contains_key(*path))
+        .map(|(path, hash)| (path.clone(), hash.clone()))
+        .collect();
+    if found.is_empty() {
+        return package_report(Vec::new(), Vec::new(), Vec::new());
+    }
+    check_package(mods_dir, &present)
+}
+
 fn package_report(changed: Vec<String>, missing: Vec<String>, added: Vec<String>) -> PackageReport {
     let status = if changed.is_empty() && missing.is_empty() && added.is_empty() {
         "ok"
@@ -686,7 +809,7 @@ pub fn normalize_relative(path: &str) -> String {
 }
 
 /// The file's SHA-256 as lower-case hex, or None if it can't be read.
-fn sha256_file(path: &Path) -> Option<String> {
+pub fn sha256_file(path: &Path) -> Option<String> {
     let mut file = fs::File::open(path).ok()?;
     let mut context = Context::new(&SHA256);
     let mut buffer = vec![0u8; 1 << 20];
@@ -715,8 +838,8 @@ mod tests {
     };
 
     use super::{
-        check_package, classify_module, is_cheat_program, mentions_elden_ring, normalize_relative,
-        sha256_file,
+        check_mods, check_package, classify_module, is_cheat_program, mentions_elden_ring,
+        normalize_relative, sha256_file, shareable_folder,
     };
 
     fn dirs() -> Vec<String> {
@@ -795,6 +918,44 @@ mod tests {
     }
 
     #[test]
+    fn known_dlls_only_count_in_their_own_folder() {
+        let seed = Path::new("D:\\Seeds\\HFaM_1");
+        let kind = |path: &str| classify_module(path, &dirs(), seed, &BTreeSet::new());
+        for path in [
+            "C:\\ProgramData\\Microsoft\\Windows Defender\\Platform\\4.18\\MpOAV.dll",
+            "C:\\Program Files\\Avast Software\\Avast\\aswAMSI.dll",
+            "C:\\Program Files\\AVG\\Antivirus\\aswhook.dll",
+            "C:\\LiveSplit\\Components\\soulmods_x64.dll",
+            "C:\\Program Files (x86)\\Steam\\tier0_s64.dll",
+        ] {
+            assert_eq!(kind(path), Some("known_overlay"), "{path}");
+        }
+        assert_eq!(kind("C:\\Stuff\\mpoav.dll"), Some("unknown"));
+        assert_eq!(kind("C:\\Stuff\\version.dll"), Some("unknown"));
+    }
+
+    #[test]
+    fn spots_mod_loaders_in_the_game_folder() {
+        let seed = Path::new("D:\\Seeds\\HFaM_1");
+        let kind = |path: &str| classify_module(path, &dirs(), seed, &BTreeSet::new());
+        assert_eq!(kind("C:\\Windows\\System32\\version.dll"), None);
+        assert_eq!(
+            kind("C:\\Games\\ELDEN RING\\Game\\dinput8.dll"),
+            Some("unknown")
+        );
+        assert_eq!(kind("C:\\Games\\ELDEN RING\\Game\\bink2w64.dll"), None);
+    }
+
+    #[test]
+    fn leaves_the_user_name_out_of_folders() {
+        assert_eq!(
+            shareable_folder("C:\\Users\\Ann\\AppData\\Local\\Tool\\x.dll"),
+            "C:\\Users\\...\\AppData\\Local\\Tool"
+        );
+        assert_eq!(shareable_folder("D:\\Tools\\x.dll"), "D:\\Tools");
+    }
+
+    #[test]
     fn spots_related_programs() {
         assert!(is_cheat_program("cheatengine-x86_64-SSE4-AVX2.exe"));
         assert!(is_cheat_program("ELDEN RING v1.16 Plus 30 Trainer.exe"));
@@ -835,6 +996,34 @@ mod tests {
         assert_eq!(report.changed, ["regulation.bin"]);
         assert_eq!(report.missing, ["msg/gone.fmg"]);
         assert_eq!(report.added, ["added.txt"]);
+    }
+
+    #[test]
+    fn the_mods_folder_may_be_incomplete_but_not_changed() {
+        let root = std::env::temp_dir().join(format!("hfam_mods_test_{}", std::process::id()));
+        let mods = root.join("mods");
+        std::fs::create_dir_all(mods.join("winter")).unwrap();
+        let snow = mods.join("winter").join("snow.tpf");
+        std::fs::write(&snow, b"snow").unwrap();
+        let hash = sha256_file(&snow).unwrap();
+        let expected: BTreeMap<String, String> = [
+            ("winter/snow.tpf".to_string(), hash.clone()),
+            ("winter/left_out.tpf".to_string(), hash),
+        ]
+        .into();
+
+        // One file left out is fine, and so is the whole folder.
+        assert_eq!(check_mods(&mods, &expected).status, "ok");
+        assert_eq!(check_mods(&root.join("none"), &expected).status, "ok");
+
+        std::fs::write(&snow, b"edited").unwrap();
+        std::fs::write(mods.join("winter").join("regulation.bin"), b"new").unwrap();
+        let report = check_mods(&mods, &expected);
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(report.status, "changed");
+        assert_eq!(report.changed, ["winter/snow.tpf"]);
+        assert_eq!(report.added, ["winter/regulation.bin"]);
+        assert!(report.missing.is_empty());
     }
 
     #[test]

@@ -15,7 +15,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     debug_log,
-    overlay::{data::SharedState, game_monitor::MonitorObservation, integrity::IntegrityReport},
+    overlay::{
+        data::SharedState,
+        game_monitor::MonitorObservation,
+        integrity::IntegrityReport,
+        medal::{EarnedMedal, Medal},
+    },
 };
 
 // Generous: the website's first answer can take several seconds while it wakes up.
@@ -113,6 +118,19 @@ pub struct CompetitionSettings {
     /// "skip" means it's never read from the player's file.
     #[serde(skip)]
     pub is_practice: bool,
+    /// What the player chose on the website's Settings page. Same rule: only
+    /// the website can set these.
+    #[serde(skip)]
+    pub player: PlayerSettings,
+}
+
+/// The overlay part of the website's Settings page.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PlayerSettings {
+    pub show_fps: bool,
+    /// "en" or "fr".
+    pub language: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -153,6 +171,9 @@ struct ManifestResponse {
     death_link_enabled: bool,
     #[serde(default = "default_death_link_rebound_seconds")]
     death_link_rebound_seconds: u64,
+    /// Added 30 Dec 2026.
+    #[serde(default)]
+    player_settings: Option<PlayerSettings>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -235,10 +256,31 @@ struct SnapshotResponse {
     teammate_shard_flags: Vec<i32>,
     #[serde(default)]
     solo_run: bool,
+    /// Your medal, once you've finished a seed that has an author time.
+    #[serde(default)]
+    medal: Option<MedalReply>,
     #[serde(default)]
     event_flag_deliveries: Vec<EventFlagDelivery>,
     #[serde(default)]
     death_link_deliveries: Vec<DeathLinkDelivery>,
+}
+
+/// {"finisher": 1, "medal": "gold"}: 1 = you beat the final boss before your
+/// teammate, 2 = after.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct MedalReply {
+    finisher: u32,
+    medal: String,
+}
+
+impl MedalReply {
+    fn earned(&self) -> Option<EarnedMedal> {
+        Some(EarnedMedal {
+            medal: Medal::from_name(&self.medal)?,
+            first_finisher: self.finisher == 1,
+        })
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -559,6 +601,7 @@ fn apply_manifest(
     }
 
     settings.is_practice = manifest.race_kind.as_deref() == Some("practice");
+    settings.player = manifest.player_settings.unwrap_or_default();
     settings.win_condition_flag = manifest.win_condition_flag;
     settings.required_unique_shards = manifest.required_unique_shards;
     settings.required_unique_great_runes = manifest.required_unique_great_runes;
@@ -596,6 +639,9 @@ fn upload_loop(
     let mut last_error_log: Option<Instant> = None;
     // The anticheat report revision the website has accepted (0 = none yet).
     let mut sent_integrity_revision = 0u64;
+    // Whether you were still playing at some point since the game started. If
+    // not, this is a finished run opened again: no big medal for that.
+    let mut was_playing = false;
 
     while !stop.load(Ordering::Acquire) {
         let observation = match receiver.recv_timeout(Duration::from_millis(250)) {
@@ -703,6 +749,13 @@ fn upload_loop(
                     state.teammate_check_flags = response.teammate_check_flags;
                     state.teammate_shard_flags = response.teammate_shard_flags;
                     state.solo_run = response.solo_run;
+                    was_playing |= response.player_finish_igt_ms.is_none();
+                    let medal = response.medal.as_ref().and_then(MedalReply::earned);
+                    if medal != state.medal {
+                        state.medal = medal;
+                        state.medal_earned_at =
+                            (medal.is_some() && was_playing).then(Instant::now);
+                    }
                     for delivery in response.event_flag_deliveries {
                         if delivery.event_flag >= 0
                             && !state
@@ -756,9 +809,42 @@ fn upload_loop(
 mod tests {
     use super::{
         CollectibleDisplayMode, CompetitionFile, DEFAULT_DEATH_LINK_REBOUND_SECONDS,
-        ManifestEventFlagMirror, ManifestResponse, ManifestShard, SnapshotResponse, apply_manifest,
-        retry_delay, validate_settings,
+        ManifestEventFlagMirror, ManifestResponse, ManifestShard, MedalReply, PlayerSettings,
+        SnapshotResponse, apply_manifest, retry_delay, validate_settings,
     };
+    use crate::overlay::medal::{EarnedMedal, Medal};
+
+    #[test]
+    fn reads_the_medal_and_ignores_ones_it_does_not_know() {
+        let read = |json: &str| serde_json::from_str::<MedalReply>(json).unwrap().earned();
+        assert_eq!(
+            read(r#"{"finisher": 1, "medal": "gold"}"#),
+            Some(EarnedMedal {
+                medal: Medal::Gold,
+                first_finisher: true
+            })
+        );
+        assert_eq!(
+            read(r#"{"finisher": 2, "medal": "author"}"#),
+            Some(EarnedMedal {
+                medal: Medal::Author,
+                first_finisher: false
+            })
+        );
+        assert_eq!(read(r#"{"finisher": 1, "medal": "platinum"}"#), None);
+        assert_eq!(read("{}"), None);
+    }
+
+    #[test]
+    fn reads_the_settings_from_the_website() {
+        let read = |json: &str| serde_json::from_str::<PlayerSettings>(json).unwrap();
+        let settings = read(r#"{"showFps": true, "language": "fr"}"#);
+        assert!(settings.show_fps);
+        assert_eq!(settings.language.as_deref(), Some("fr"));
+        assert_eq!(read("{}"), PlayerSettings::default());
+        // Settings added to the website later must not break this overlay.
+        assert!(!read(r#"{"somethingNew": 5}"#).show_fps);
+    }
 
     #[test]
     fn retries_quickly_then_every_thirty_seconds() {
@@ -805,6 +891,7 @@ mod tests {
         .unwrap();
 
         assert_eq!(response.combined_death_count, Some(5));
+        assert!(response.medal.is_none());
         assert_eq!(response.player_great_rune_count, 1);
         assert_eq!(response.team_unique_great_rune_count, 2);
         assert_eq!(response.required_unique_great_runes, Some(2));
@@ -856,6 +943,10 @@ seed_id = "seed"
                 collectible_display_mode: CollectibleDisplayMode::Both,
                 death_link_enabled: true,
                 death_link_rebound_seconds: DEFAULT_DEATH_LINK_REBOUND_SECONDS,
+                player_settings: Some(PlayerSettings {
+                    show_fps: true,
+                    language: Some("fr".to_string()),
+                }),
                 event_flag_mirrors: vec![ManifestEventFlagMirror {
                     source_event_flag: 10_043_289,
                     target_event_flag: 342_432,
@@ -874,6 +965,7 @@ seed_id = "seed"
         )
         .unwrap();
 
+        assert!(resolved.is_practice && resolved.player.show_fps);
         assert_eq!(resolved.win_condition_flag, 20_010_800);
         assert_eq!(resolved.required_unique_shards, Some(17));
         assert_eq!(resolved.required_unique_great_runes, Some(2));

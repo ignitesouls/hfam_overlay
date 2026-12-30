@@ -21,12 +21,17 @@
 //!   {"version": 1, "seed": "<name>", "shard_checks": [flag, ...],
 //!    "o_mother_check": flag or null,
 //!    "package_files": {"<path>": "<sha256 hex>", ...},   (optional)
+//!    "mod_files": {"<path>": "<sha256 hex>", ...},       (optional)
+//!    "profile_sha256": "<sha256 hex>",                   (optional)
+//!    "profile_paths": ["<path>", ...],                   (optional)
 //!    "dll_files": ["<path>", ...]}                         (optional)
 //! Each flag is the check's `flag_id` in the overlay's checks list
 //! (data/engus/2v2_dlc_checks.json). `package_files` lists every file in the
-//! seed's package folder (paths relative to it) and `dll_files` every DLL the
-//! seed ships (relative to the seed folder); the anticheat (integrity.rs)
-//! compares them with what's on disk.
+//! seed's package folder (paths relative to it), `mod_files` the same for its
+//! mods folder, and `dll_files` every DLL the seed ships (relative to the seed
+//! folder). `profile_sha256` and `profile_paths` are about its Mod Engine
+//! profile, dionysus.me3: the file's hash, and everything it loads. The
+//! anticheat (integrity.rs, me3_mods.rs) compares all of it with what's there.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -53,6 +58,12 @@ pub struct SeedFile {
     pub o_mother_check: Option<i32>,
     /// Package file → SHA-256 (lower-case hex). Paths in lower case with "/".
     pub package_files: BTreeMap<String, String>,
+    /// The same for the mods folder.
+    pub mod_files: BTreeMap<String, String>,
+    /// Everything the seed's profile loads, relative to the seed folder.
+    pub profile_paths: Vec<String>,
+    /// SHA-256 of the profile (lower-case hex).
+    pub profile_sha256: Option<String>,
     /// DLLs the seed ships, relative to the seed folder, lower case with "/".
     pub dll_files: BTreeSet<String>,
 }
@@ -68,6 +79,12 @@ struct Contents {
     o_mother_check: Option<i32>,
     #[serde(default)]
     package_files: BTreeMap<String, String>,
+    #[serde(default)]
+    mod_files: BTreeMap<String, String>,
+    #[serde(default)]
+    profile_paths: Vec<String>,
+    #[serde(default)]
+    profile_sha256: Option<String>,
     #[serde(default)]
     dll_files: Vec<String>,
 }
@@ -141,14 +158,19 @@ fn parse(plain: &[u8]) -> Result<SeedFile, String> {
     shard_checks.sort_unstable();
     shard_checks.dedup();
     let normalize = crate::overlay::integrity::normalize_relative;
+    let hashes = |files: BTreeMap<String, String>| -> BTreeMap<String, String> {
+        files
+            .into_iter()
+            .map(|(path, hash)| (normalize(&path), hash.to_lowercase()))
+            .collect()
+    };
     Ok(SeedFile {
         shard_checks,
         o_mother_check: contents.o_mother_check.filter(|&flag| flag >= 0),
-        package_files: contents
-            .package_files
-            .into_iter()
-            .map(|(path, hash)| (normalize(&path), hash.to_lowercase()))
-            .collect(),
+        package_files: hashes(contents.package_files),
+        mod_files: hashes(contents.mod_files),
+        profile_paths: contents.profile_paths,
+        profile_sha256: contents.profile_sha256.map(|hash| hash.to_lowercase()),
         dll_files: contents
             .dll_files
             .iter()
@@ -235,6 +257,8 @@ mod tests {
         let file = parse(
             br#"{"version":1,"shard_checks":[1],
                 "package_files":{"Map\\M10.msb":"ABCDEF","regulation.bin":"0123"},
+                "mod_files":{"winter\\Snow.tpf":"FF00"},
+                "profile_sha256":"AB12","profile_paths":["package","mods/winter"],
                 "dll_files":["bin\\me3_mod_host.dll"]}"#,
         )
         .unwrap();
@@ -246,6 +270,12 @@ mod tests {
             file.package_files.get("regulation.bin").map(String::as_str),
             Some("0123")
         );
+        assert_eq!(
+            file.mod_files.get("winter/snow.tpf").map(String::as_str),
+            Some("ff00")
+        );
+        assert_eq!(file.profile_sha256.as_deref(), Some("ab12"));
+        assert_eq!(file.profile_paths, ["package", "mods/winter"]);
         assert!(file.dll_files.contains("bin/me3_mod_host.dll"));
     }
 }

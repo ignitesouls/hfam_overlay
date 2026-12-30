@@ -142,11 +142,16 @@ console. If you change the key, rebuild the overlay and regenerate every seed.
 File format: `HFAMSD01` (8 bytes), a random 12-byte nonce, then the AES-256-GCM
 ciphertext and 16-byte tag, with `HFAMSD01` as associated data. Decrypted, it's
 UTF-8 JSON: `{"version": 1, "seed": "...", "shard_checks": [...],
-"o_mother_check": ..., "package_files": {...}, "dll_files": [...]}`, where each
+"o_mother_check": ..., "package_files": {...}, "mod_files": {...},
+"profile_sha256": "...", "profile_paths": [...],
+"dll_files": [...]}`, where each
 flag is the check's `flag_id` in `data/engus/2v2_dlc_checks.json`,
 `package_files` maps every file in the seed's `package` folder (relative path)
-to its SHA-256, and `dll_files` lists every DLL the seed ships (relative to the
-seed folder). The last two are optional and used by the anticheat.
+to its SHA-256, `mod_files` does the same for its `mods` folder, and `dll_files`
+lists every DLL the seed ships. `profile_sha256` is the hash of the seed's Mod
+Engine profile (`dionysus.me3`) and `profile_paths` lists everything it loads,
+both relative to the seed folder. Everything from `package_files` on is optional
+and used by the anticheat.
 
 ## Anticheat
 
@@ -160,13 +165,18 @@ the overlay never shows it. It checks:
 - the game speed being changed while the overlay's speed key is off;
 - a debugger attached to the game;
 - DLLs loaded into the game from outside Windows, the game folder and the seed
-  (cheat tools by name, harmless overlays such as Steam or Discord, or unknown);
+  (cheat tools by name, harmless ones such as Steam, Discord, LiveSplit or an
+  antivirus, or unknown), and mod loaders in the game folder;
+- which mods Mod Engine 3 loaded, whichever profile it was started with
+  (`src/overlay/me3_mods.rs`);
 - programs that are cheat tools by name, or whose window title mentions Elden
   Ring (browsers, Discord, OBS, LiveSplit and Steam are ignored);
 - every file in the seed's `package` folder against the hashes in
-  `seed_data.bin`, once at startup.
+  `seed_data.bin`, once at startup, and the same for the `mods` folder (files may
+  be missing there, because players can leave the winter look out).
 
-Only names are sent, never anything else about the player's PC. It stops casual
+Only names are sent, plus the folder of a DLL the overlay doesn't know, with the
+Windows user name left out. It stops casual
 cheating; anything running inside the game can be worked around.
 
 ## The HUD
@@ -190,10 +200,35 @@ A panel in the top-right corner (dark and see-through, gold edges):
 - Team numbers come from the website, so they show `--` until it answers.
   Team shards are "found / required by the seed".
 - Your IGT freezes and turns gold when you finish.
+- **Medal:** if the seed has author times, the medal your time earned appears
+  near the top of the screen for 12 seconds, then stays small at the right end
+  of the header. The website decides it and sends only the result
+  (`src/overlay/medal.rs`).
+- **FPS counter:** off by default. Players turn it on in Settings on the
+  website; `[hud] show_fps` in `overlay_config.toml` overrules that. It steps
+  aside when the status line needs the room (`src/overlay/fps.rs`).
 
 Corner, size, logo, opacity and colours are in `[hud]` in `overlay_config.toml`.
 The logo is `data/logo.png`. The panel uses Archivo Black (`assets/fonts`,
 SIL Open Font License).
+
+## French
+
+The HUD and the checks menu are in French for players who chose French on the
+website. `[common] language` in `overlay_config.toml` overrules that: `"frafr"`
+or `"engus"`. A player without an overlay file gets English unless it's set.
+
+The texts in the code stay English and go through `t("...")`
+(`src/overlay/language.rs`), which looks them up in `assets/french.json`:
+
+```json
+"DEATHS": "MORTS",
+"{0} LEFT": "{0} RESTANTS",
+```
+
+To fix a translation, change the right-hand side and build again. A text that
+isn't in the file stays English. Don't use the joined "oe" letter: the fonts
+don't have it (`cargo test` checks this).
 
 ## Checks menu
 
@@ -306,6 +341,7 @@ the flag is on).
 - [Sully-](https://github.com/Sully-): for showing me hudhook, sharing code examples, and helping me with debugging the overlay
 - [hudhook](https://github.com/veeenu/hudhook): a rust crate for creating in-game UI overlays, made by Andrea
 - [fromsoftware-rs](https://github.com/vswarte/fromsoftware-rs): a collection of rust crates for interacting with elden ring specifically, made by Vswarte
+- [Font Awesome Free](https://fontawesome.com): the "award" and "medal" icons in `assets/medals`, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), recoloured
 
 ## Building a release
 

@@ -25,7 +25,9 @@ font_scale=1
 # Leave empty to use engus
 charset=""
 
-# language used to load data file, if you set this to empty, engus will be used
+# The overlay's language, and the `data` folder its checks list comes from.
+# Empty: whatever you chose on the website's Settings page (English or French).
+# "engus" or "frafr" here overrules the website.
 language=""
 
 [input]
@@ -140,6 +142,9 @@ label_color=[217,180,101]
 value_color=[244,240,230]
 # Your IGT turns this colour once you've finished.
 finished_color=[242,201,106]
+# The FPS counter at the end of the status line. Leave this line out to use
+# what you chose on the website's Settings page; true or false overrules it.
+# show_fps=true
 
 [torrent]
 # A Torrent icon just above the game's summoning-monument icon (left edge of

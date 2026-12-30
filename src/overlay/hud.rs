@@ -3,7 +3,7 @@
 //!
 //!   ┌──────────────────────────────────────────┐
 //!   │ [logo]  HFAM SEED 7                      │
-//!   │         ● UNDERWORLD CONNECTED           │
+//!   │         ● UNDERWORLD CONNECTED    60 FPS │
 //!   │ ┌ YOU ──────────────┐ ┌ TEAM ──────────┐ │
 //!   │ │ IGT       1:11:30 │ │ CHECKS      27 │ │
 //!   │ │ SHARDS        2/3 │ │ SHARDS    9/18 │ │
@@ -12,7 +12,10 @@
 //!   └──────────────────────────────────────────┘
 //!
 //! Drawn straight onto the screen on a dark see-through panel. The status line
-//! under the seed name says whether results are reaching the website.
+//! under the seed name says whether results are reaching the website. The FPS
+//! counter is optional (fps.rs), and the medal you earned sits at the right end
+//! of the header (medal.rs). Every text goes through `t()`, for the French
+//! overlay (language.rs).
 //!
 //! Settings: `[hud]` in overlay_config.toml (HudConfig in config.rs).
 //! Every size below is in pixels on a 1080p screen; they scale with the screen
@@ -26,7 +29,9 @@ use std::{ffi::c_char, ptr};
 
 use imgui::{FontId, Ui, sys};
 
-use crate::overlay::{config::HudConfig, icons::LoadedIcon, torrent::place_in_corner};
+use crate::overlay::{
+    config::HudConfig, icons::LoadedIcon, language::t, medal::Medal, torrent::place_in_corner,
+};
 
 /// The HUD's font: Archivo Black, Latin letters only (SIL Open Font License,
 /// assets/fonts/OFL-ArchivoBlack.txt).
@@ -49,6 +54,11 @@ const LOGO_SIZE: f32 = 58.0;
 const LOGO_GAP: f32 = 12.0;
 const SEED_SIZE: f32 = 21.0;
 const STATUS_SIZE: f32 = 12.0;
+/// The medal at the right end of the header, and the space to its left.
+const MEDAL_SIZE: f32 = 40.0;
+const MEDAL_GAP: f32 = 10.0;
+/// The least space between the status and the FPS counter.
+const FPS_GAP: f32 = 10.0;
 const CARDS_TOP_GAP: f32 = 10.0;
 const CARD_GAP: f32 = 10.0;
 /// The YOU card is this much wider than the TEAM card (it holds the timer).
@@ -131,6 +141,8 @@ pub struct HudValues {
     pub notice: Option<String>,
     /// Added after the status line while something is on, e.g. "2X SPEED".
     pub status_tag: Option<String>,
+    /// The FPS counter's number. None = turned off.
+    pub fps: Option<u32>,
 }
 
 /// Always H:MM:SS, like a race timer: "0:04:09", "1:11:30", "10:00:00".
@@ -399,6 +411,21 @@ impl Painter {
         }
     }
 
+    /// A picture `height` pixels tall, multiplied by `tint` (white = unchanged).
+    pub(crate) fn image(&self, icon: &LoadedIcon, pos: [f32; 2], height: f32, tint: [f32; 3]) {
+        unsafe {
+            sys::ImDrawList_AddImage(
+                self.draw_list,
+                icon.texture_for_height(height).id() as sys::ImTextureID,
+                vec2(pos[0], pos[1]),
+                vec2(pos[0] + icon.width_for_height(height), pos[1] + height),
+                vec2(0.0, 0.0),
+                vec2(1.0, 1.0),
+                pack(tint, 1.0),
+            );
+        }
+    }
+
     fn dot(&self, center: [f32; 2], radius: f32, color: [f32; 3]) {
         unsafe {
             // A faint halo, then the dot.
@@ -437,10 +464,12 @@ impl Painter {
 }
 
 /// Draws the whole HUD. Call once per frame, after the overlay's windows.
+/// `medal`: the one you earned on this seed, and its picture.
 pub fn draw(
     ui: &Ui,
     fonts: &[(f32, FontId)],
     logo: Option<&LoadedIcon>,
+    medal: Option<(Medal, &LoadedIcon)>,
     config: &HudConfig,
     values: &HudValues,
 ) {
@@ -496,13 +525,27 @@ pub fn draw(
         text_left += logo_width + LOGO_GAP * s;
     }
 
+    // The medal takes the right end of both lines.
+    let mut text_right = content_right;
+    if let Some((medal, icon)) = medal {
+        let size = MEDAL_SIZE * s;
+        let width = icon.width_for_height(size);
+        p.image(
+            icon,
+            [content_right - width, header_top + (logo_size - size) / 2.0],
+            size,
+            medal.color(),
+        );
+        text_right -= width + MEDAL_GAP * s;
+    }
+
     let (seed_size, status_size) = (SEED_SIZE * s, STATUS_SIZE * s);
     let header_text_height = seed_size + 5.0 * s + status_size;
     let seed_y = header_top + (logo_size - header_text_height) / 2.0;
     let seed_name = p.fit(
         seed_size,
         &values.seed_name.to_uppercase(),
-        content_right - text_left,
+        text_right - text_left,
     );
     p.text(
         seed_size,
@@ -514,7 +557,10 @@ pub fn draw(
     let status_y = seed_y + seed_size + 5.0 * s;
     let (status_text, status_color) = match &values.notice {
         Some(notice) => (notice.as_str(), AMBER),
-        None => values.status.text_and_color(),
+        None => {
+            let (text, color) = values.status.text_and_color();
+            (t(text), color)
+        }
     };
     let dot_radius = 4.5 * s;
     p.dot(
@@ -523,18 +569,28 @@ pub fn draw(
         status_color,
     );
     let status_left = text_left + dot_radius * 2.0 + 6.0 * s;
+    let status_text = p.fit(status_size, status_text, text_right - status_left);
     p.text(
         status_size,
         [status_left, status_y],
         status_color,
-        status_text,
+        &status_text,
     );
+    let mut status_right = status_left + p.measure(status_size, &status_text);
     // "· 2X SPEED" after the status, in amber, while it's on.
     if let Some(tag) = &values.status_tag {
-        let tag_left = status_left + p.measure(status_size, status_text);
-        let room = content_right - tag_left;
+        let room = text_right - status_right;
         let tag = p.fit(status_size, &format!(" \u{b7} {tag}"), room);
-        p.text(status_size, [tag_left, status_y], AMBER, &tag);
+        p.text(status_size, [status_right, status_y], AMBER, &tag);
+        status_right += p.measure(status_size, &tag);
+    }
+    // The FPS counter at the end of the line. A long status (something's wrong)
+    // matters more, so the counter waits if there's no room for both.
+    if let Some(fps) = values.fps {
+        let fps = format!("{fps} FPS");
+        if status_right + FPS_GAP * s + p.measure(status_size, &fps) <= text_right {
+            p.text_right(status_size, text_right, status_y, MUTED, &fps);
+        }
     }
 
     // ---- The two cards ----
@@ -592,7 +648,7 @@ pub fn draw(
         let inner_left = card_left + CARD_PAD_X * s;
         let inner_right = card_right - CARD_PAD_X * s;
         let title_top = cards_top + CARD_PAD_Y * s;
-        p.spaced(CARD_TITLE_SIZE * s, [inner_left, title_top], MUTED, title);
+        p.spaced(CARD_TITLE_SIZE * s, [inner_left, title_top], MUTED, t(title));
         let mut row_top = title_top + CARD_TITLE_SIZE * s * 1.3;
         for (label, value, value_color) in rows {
             let y = row_top + (row_height - ROW_SIZE * s) / 2.0;
@@ -600,7 +656,7 @@ pub fn draw(
                 inner_left,
                 inner_right,
                 y,
-                label,
+                t(label),
                 value,
                 config.label_color,
                 value_color,

@@ -19,6 +19,7 @@ use crate::{
         data::{AppState, create_state},
         embedded_font::EMBEDDED_FONT,
         found::{FoundAt, FoundTracker, Observation},
+        fps::FpsCounter,
         game_monitor::is_great_rune_flag,
         hud::{
             self, HUD_FONT, HUD_FONT_SIZES, HudStatus, HudValues, SHARDS_PER_PLAYER, format_igt,
@@ -27,7 +28,9 @@ use crate::{
         icons::{LoadedIcon, load_png},
         input::InputController,
         integrity,
+        language::{self, t, t_with},
         layout::normalize_swap_chain_framebuffer_scale,
+        medal::{self, MedalIcons},
         quit_out::format_penalty,
         run_character::RunCharacters,
         runtime::OverlayRuntime,
@@ -89,9 +92,9 @@ const NOTICE_TIME: Duration = Duration::from_secs(5);
 /// "2X SPEED", "1.5X SPEED".
 fn speed_tag(multiplier: f32) -> String {
     if multiplier.fract() == 0.0 {
-        format!("{}X SPEED", multiplier as u32)
+        t_with("{0}X SPEED", multiplier as u32)
     } else {
-        format!("{multiplier:.1}X SPEED")
+        t_with("{0}X SPEED", format!("{multiplier:.1}"))
     }
 }
 
@@ -146,6 +149,10 @@ pub struct EROverlayUi {
     hud_logo: Option<LoadedIcon>,
     /// The Torrent icon, once loaded (see overlay/torrent.rs).
     torrent_icon: Option<LoadedIcon>,
+    /// The medal pictures, once loaded (see overlay/medal.rs).
+    medal_icons: Option<MedalIcons>,
+    /// Counts frames for the FPS counter (see overlay/fps.rs).
+    fps: FpsCounter,
 }
 
 impl EROverlayUi {
@@ -215,7 +222,7 @@ impl EROverlayUi {
             Ok(None) => "missing",
             Err(_) => "unreadable",
         };
-        let (package_files, dll_files) = match seed_file {
+        let seed_file = match seed_file {
             Ok(Some(file)) => {
                 debug_log!(
                     "[seed] {}: {} shard checks",
@@ -223,16 +230,16 @@ impl EROverlayUi {
                     file.shard_checks.len()
                 );
                 if let Ok(mut current) = state.write() {
-                    current.shard_checks = Some(file.shard_checks);
+                    current.shard_checks = Some(file.shard_checks.clone());
                     current.o_mother_check = file.o_mother_check;
                     current.shard_checks_from_file = true;
                 }
-                (file.package_files, file.dll_files)
+                file
             }
-            Ok(None) => Default::default(),
+            Ok(None) => seed_file::SeedFile::default(),
             Err(error) => {
                 debug_log!("[seed] ⚠ {error}; using the regulation and found-list instead");
-                Default::default()
+                seed_file::SeedFile::default()
             }
         };
 
@@ -247,8 +254,11 @@ impl EROverlayUi {
                         .parent()
                         .map(std::path::Path::to_path_buf)
                         .unwrap_or_else(|| dll_directory.to_path_buf()),
-                    package_files,
-                    dll_files,
+                    package_files: seed_file.package_files,
+                    mod_files: seed_file.mod_files,
+                    profile_paths: seed_file.profile_paths,
+                    profile_sha256: seed_file.profile_sha256,
+                    dll_files: seed_file.dll_files,
                     seed_data: seed_data_status,
                 },
             );
@@ -280,6 +290,8 @@ impl EROverlayUi {
             menu_fonts: None,
             hud_logo: None,
             torrent_icon: None,
+            medal_icons: None,
+            fps: FpsCounter::default(),
         }
     }
 
@@ -357,6 +369,8 @@ impl ImguiRenderLoop for EROverlayUi {
                 self.hud_logo = load_png(&self.dll_directory, file, ctx);
             }
         }
+
+        self.medal_icons = Some(MedalIcons::load(ctx));
 
         // The checks menu's list text: the main font at each size it may be
         // drawn at (checks_menu.rs picks the one closest to font_size scaled to
@@ -443,6 +457,23 @@ impl ImguiRenderLoop for EROverlayUi {
             self.corrected_framebuffer_scale = corrected_scale;
         }
 
+        // ---- What the player chose on the website, and the language ----
+        let now = Instant::now();
+        let fps = self.fps.frame(now); // counts every frame, shown or not
+        let player = self
+            .competition
+            .live()
+            .read()
+            .ok()
+            .and_then(|live| live.as_ref().map(|seed| seed.player.clone()))
+            .unwrap_or_default();
+        language::set_french(language::wants_french(
+            self.config
+                .as_deref()
+                .map_or("", |config| config.common.language.as_str()),
+            player.language.as_deref(),
+        ));
+
         // ---- Keys: open/close the checks menu, switch list <-> summary ----
         if self.input.toggle_requested(ui) {
             self.full_mode = !self.full_mode;
@@ -491,7 +522,7 @@ impl ImguiRenderLoop for EROverlayUi {
             } else {
                 self.notice = Some((
                     Instant::now(),
-                    "SPEED KEY IS FOR PRACTICE SEEDS".to_string(),
+                    t("SPEED KEY IS FOR PRACTICE SEEDS").to_string(),
                 ));
                 debug_log!("[speed] Refused: not a practice seed, or not connected yet");
             }
@@ -726,9 +757,40 @@ impl ImguiRenderLoop for EROverlayUi {
                             .map(|(_, text)| text)
                     },
                     status_tag: self.speed_on.then(|| speed_tag(speed.multiplier)),
+                    fps: fps.filter(|_| hud_config.show_fps.unwrap_or(player.show_fps)),
                 }
             };
-            hud::draw(ui, fonts, self.hud_logo.as_ref(), hud_config, &values);
+            // The medal you earned: small in the HUD, and big right after the finish.
+            let (earned, earned_at, finish_igt_ms) = self
+                .state
+                .read()
+                .map(|state| {
+                    (
+                        state.medal,
+                        state.medal_earned_at,
+                        state.player_finish_igt_ms,
+                    )
+                })
+                .unwrap_or_default();
+            let icons = self.medal_icons.as_ref();
+            let small_medal = earned.and_then(|earned| {
+                icons
+                    .and_then(|icons| icons.get(earned.medal))
+                    .map(|icon| (earned.medal, icon))
+            });
+            hud::draw(
+                ui,
+                fonts,
+                self.hud_logo.as_ref(),
+                small_medal,
+                hud_config,
+                &values,
+            );
+            if let Some(earned) = earned
+                && medal::toast_visible(earned_at, now)
+            {
+                medal::draw_toast(ui, fonts, icons, hud_config, earned, finish_igt_ms);
+            }
 
             if !self.first_frame_logged {
                 debug_log!(

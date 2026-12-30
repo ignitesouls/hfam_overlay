@@ -25,7 +25,6 @@ use crate::{
         config::{ConfigSnapshot, SharedConfig, TorrentTrigger, VictoryCondition},
         data::SharedState,
         quit_out::QuitOutDetector,
-        run_character::RunCharacters,
         seed_items::find_seed_items,
         victory::VictoryTracker,
     },

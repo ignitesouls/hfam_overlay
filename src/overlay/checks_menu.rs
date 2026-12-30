@@ -17,6 +17,8 @@
 //! rounded corners, and the same "runs off-screen at the screen edge"), and
 //! the headings use the HUD font. Check and region names use the main font,
 //! so other languages' data files still show.
+//!
+//! Texts and names go through `t()`, for the French overlay (language.rs).
 
 use std::collections::{HashMap, HashSet};
 
@@ -30,6 +32,7 @@ use crate::overlay::{
         CARD_TITLE_SIZE, GOLD_LINE, MUTED, PAD_LEFT, PAD_TOP, PANEL_BORDER_ALPHA, PANEL_FILL,
         PANEL_ROUNDING, Painter, bleed_off_edges, font_pointers, hud_scale, pack, panel_rect,
     },
+    language::{t, t_with},
 };
 
 // ---- Sizes, in 1080p pixels (scaled like the HUD) ----
@@ -269,7 +272,7 @@ impl ChecksMenu {
                 let painter = Painter::new(unsafe { sys::igGetWindowDrawList() }, fonts, s);
                 if let Some(error) = data.config_error {
                     let _red = ui.push_style_color(StyleColor::Text, [1.0, 0.45, 0.4, 1.0]);
-                    ui.text_wrapped(format!("overlay_config.toml has an error: {error}"));
+                    ui.text_wrapped(t_with("overlay_config.toml has an error: {0}", error));
                     ui.spacing();
                 }
                 match self.view {
@@ -301,7 +304,7 @@ impl ChecksMenu {
         );
 
         if data.regions.is_empty() {
-            ui.text_disabled("No checks list loaded: see [boss] data_file.");
+            ui.text_disabled(t("No checks list loaded: see [boss] data_file."));
             return;
         }
         let teammate: HashSet<i32> = data.teammate_checks.unwrap_or(&[]).iter().copied().collect();
@@ -318,7 +321,7 @@ impl ChecksMenu {
             let node = {
                 let _muted =
                     finished.then(|| ui.push_style_color(StyleColor::Text, with_alpha(MUTED, 1.0)));
-                ui.tree_node_config(format!("{}###region{index}", region.region_name))
+                ui.tree_node_config(format!("{}###region{index}", t(&region.region_name)))
                     .flags(TreeNodeFlags::SPAN_AVAIL_WIDTH)
                     .opened(!finished, Condition::Once)
                     .push()
@@ -344,13 +347,13 @@ impl ChecksMenu {
                             .map(|color| ui.push_style_color(StyleColor::Text, with_alpha(color, 1.0)));
                         // Clicking it changes nothing: the game decides what's done.
                         ui.checkbox(
-                            format!("{}###check{}", check.boss, check.flag_id),
+                            format!("{}###check{}", t(&check.boss), check.flag_id),
                             &mut ticked,
                         );
                     }
                     if !check.place.is_empty() {
                         ui.same_line();
-                        ui.text_disabled(&check.place);
+                        ui.text_disabled(t(&check.place));
                     }
                 }
             }
@@ -371,9 +374,9 @@ impl ChecksMenu {
             .filter(|check| done_by(check.flag_id) == DoneBy::Nobody)
             .count();
         let headline = if total > 0 && left == 0 {
-            "ALL DONE".to_string()
+            t("ALL DONE").to_string()
         } else {
-            format!("{left} LEFT")
+            t_with("{0} LEFT", left)
         };
         title(
             ui,
@@ -399,24 +402,24 @@ impl ChecksMenu {
                 .bosses
                 .iter()
                 .filter(|check| done_by(check.flag_id) == DoneBy::Nobody)
-                .map(|check| check.boss.as_str())
+                .map(|check| t(&check.boss))
                 .collect::<Vec<_>>();
             if remaining.is_empty() {
                 continue;
             }
             any_left = true;
-            ui.text(&region.region_name);
+            ui.text(t(&region.region_name));
             right_aligned(ui, &remaining.len().to_string(), hud.label_color);
             ui.indent();
             ui.text_disabled_wrapped(remaining.join("  \u{b7}  "));
             ui.unindent();
         }
         if !any_left {
-            ui.text_disabled(if total == 0 {
+            ui.text_disabled(t(if total == 0 {
                 "No checks list loaded."
             } else {
                 "Every check is done."
-            });
+            }));
         }
 
         // ---- Checks done, per region, coloured by who did them ----
@@ -433,9 +436,9 @@ impl ChecksMenu {
             colored_flow(
                 ui,
                 &[
-                    ("You", YOU_COLOR),
-                    ("Teammate", TEAMMATE_COLOR),
-                    ("Both", BOTH_COLOR),
+                    (t("You"), YOU_COLOR),
+                    (t("Teammate"), TEAMMATE_COLOR),
+                    (t("Both"), BOTH_COLOR),
                 ],
             );
             ui.dummy([0.0, 2.0 * s]);
@@ -447,20 +450,20 @@ impl ChecksMenu {
                 .filter_map(|check| {
                     done_by(check.flag_id)
                         .color()
-                        .map(|color| (check.boss.as_str(), color))
+                        .map(|color| (t(&check.boss), color))
                 })
                 .collect::<Vec<_>>();
             if done.is_empty() {
                 continue;
             }
-            ui.text(&region.region_name);
+            ui.text(t(&region.region_name));
             right_aligned(ui, &done.len().to_string(), hud.label_color);
             ui.indent();
             colored_flow(ui, &done);
             ui.unindent();
         }
         if done_total == 0 {
-            ui.text_disabled("None yet.");
+            ui.text_disabled(t("None yet."));
         }
 
         // ---- Shards ----
@@ -478,11 +481,11 @@ impl ChecksMenu {
         let untracked = (data.shards_held as usize).saturating_sub(data.found_shards.len());
         if untracked > 0 && !data.shards_exact {
             ui.text_disabled(match untracked {
-                1 => "1 found before the overlay was watching".to_string(),
-                n => format!("{n} found before the overlay was watching"),
+                1 => t("1 found before the overlay was watching").to_string(),
+                n => t_with("{0} found before the overlay was watching", n),
             });
         } else if data.shards_held == 0 {
-            ui.text_disabled("None yet.");
+            ui.text_disabled(t("None yet."));
         }
 
         // ---- O Mother ----
@@ -494,11 +497,11 @@ impl ChecksMenu {
         };
         section(ui, p, s, "O MOTHER", Some(status));
         match (data.o_mother_set_up, data.o_mother_found) {
-            (false, _) => ui.text_disabled_wrapped(
+            (false, _) => ui.text_disabled_wrapped(t(
                 "Add o_mother_flag or o_mother_item_id under [summary] in overlay_config.toml.",
-            ),
+            )),
             (true, Some(found)) => self.found_line(ui, "", found),
-            (true, None) => ui.text_disabled("Not found yet."),
+            (true, None) => ui.text_disabled(t("Not found yet.")),
         }
     }
 
@@ -511,19 +514,22 @@ impl ChecksMenu {
         match found {
             FoundAt::Check(flag) => match self.by_flag.get(&flag) {
                 Some((check, place, region)) => {
-                    ui.text(check);
+                    ui.text(t(check));
                     ui.same_line();
+                    let region = t(region);
                     let place = if place.is_empty() {
-                        region.clone()
+                        region.to_string()
                     } else {
-                        format!("{place} \u{b7} {region}")
+                        format!("{} \u{b7} {region}", t(place))
                     };
                     ui.text_disabled_wrapped(place);
                 }
                 // A check that's no longer in the list (the data file changed).
                 None => ui.text_disabled(format!("Check {flag}")),
             },
-            FoundAt::Unknown => ui.text_disabled("Unknown spot (no check finished nearby)"),
+            FoundAt::Unknown => {
+                ui.text_disabled(t("Unknown spot (no check finished nearby)"));
+            }
         }
     }
 }
@@ -608,7 +614,7 @@ fn title(
     let size = TITLE_SIZE * s;
     let [x, y] = ui.cursor_screen_pos();
     let width = ui.content_region_avail()[0];
-    p.spaced(size, [x, y], color, text);
+    p.spaced(size, [x, y], color, t(text));
     p.text_right(size, x + width, y, right_color, right);
     let line_y = y + size * 1.45;
     p.fill(
@@ -625,9 +631,9 @@ fn section(ui: &Ui, p: &Painter, s: f32, text: &str, right: Option<(&str, [f32; 
     let size = CARD_TITLE_SIZE * s;
     let [x, y] = ui.cursor_screen_pos();
     let width = ui.content_region_avail()[0];
-    p.spaced(size, [x, y], MUTED, text);
+    p.spaced(size, [x, y], MUTED, t(text));
     if let Some((right, color)) = right {
-        p.text_right(size, x + width, y, color, right);
+        p.text_right(size, x + width, y, color, t(right));
     }
     ui.dummy([width, size * 1.5]);
 }
@@ -636,14 +642,14 @@ fn section(ui: &Ui, p: &Painter, s: f32, text: &str, right: Option<(&str, [f32; 
 fn key_hint(ui: &Ui, p: &Painter, s: f32, view: MenuView, data: &MenuData) {
     let mut parts = Vec::new();
     if let Some(key) = data.close_key {
-        parts.push(format!("{} CLOSE", key.trim().to_uppercase()));
+        parts.push(format!("{} {}", key.trim().to_uppercase(), t("CLOSE")));
     }
     if let Some(key) = data.summary_key {
         let other = match view {
             MenuView::Checks => "SUMMARY",
             MenuView::Summary => "CHECKS",
         };
-        parts.push(format!("{} {other}", key.trim().to_uppercase()));
+        parts.push(format!("{} {}", key.trim().to_uppercase(), t(other)));
     }
     if parts.is_empty() {
         return;

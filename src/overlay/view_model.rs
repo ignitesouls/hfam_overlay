@@ -263,7 +263,7 @@ fn format_duration(milliseconds: i64) -> String {
 #[cfg(test)]
 mod tests {
     use crate::overlay::{
-        competition::{CollectibleDisplayMode, CompetitionSettings},
+        competition::{CollectibleDisplayMode, CompetitionSettings, PlayerSettings},
         config::TimerSettings,
         data::AppState,
         style::TimerMode,
@@ -423,6 +423,7 @@ mod tests {
             death_link_enabled: false,
             death_link_rebound_seconds: 30,
             is_practice: false,
+            player: PlayerSettings::default(),
         };
 
         let model = OverlayViewModel::build_with_competition(

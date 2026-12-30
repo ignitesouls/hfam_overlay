@@ -140,6 +140,7 @@ pub struct HudFileConfig {
     pub label_color: Option<[u8; 3]>,
     pub value_color: Option<[u8; 3]>,
     pub finished_color: Option<[u8; 3]>,
+    pub show_fps: Option<bool>,
 }
 
 /// `[summary]` in overlay_config.toml: how the checks summary knows you have

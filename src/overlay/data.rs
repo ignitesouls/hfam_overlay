@@ -38,6 +38,11 @@ pub struct AppState {
     /// The checks menu's Summary colours checks by who did them.
     pub teammate_check_flags: Vec<i32>,
     pub teammate_shard_flags: Vec<i32>,
+    /// The medal you earned on this seed, from the website (medal.rs), and when
+    /// it arrived. No time if you had already finished when the game started,
+    /// so the big one only shows right after a finish.
+    pub medal: Option<crate::overlay::medal::EarnedMedal>,
+    pub medal_earned_at: Option<std::time::Instant>,
     /// True on a solo practice run (the website says so): the HUD's team card says SOLO.
     pub solo_run: bool,
     pub total_check_count: u32,

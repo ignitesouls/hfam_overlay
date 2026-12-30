@@ -2,7 +2,8 @@
 //!
 //! Both are PNG files in the `data` folder beside the DLL, uploaded to the
 //! graphics card once when the overlay starts (hudhook's `initialize`), so
-//! changing a picture file needs a game restart.
+//! changing a picture file needs a game restart. The medals (medal.rs) are
+//! built into the DLL instead: `load_png_bytes`.
 //!
 //! Sharp edges: the graphics card shrinks a big picture by skipping pixels,
 //! which makes edges look jagged. So each picture is also prepared at a range
@@ -95,13 +96,15 @@ pub fn load_png(
             return None;
         }
     };
-    let original = match image::load_from_memory_with_format(&bytes, image::ImageFormat::Png) {
+    load_png_bytes(&path.display().to_string(), &bytes, ctx)
+}
+
+/// Uploads a PNG that's already in memory. `name` is only for the log.
+pub fn load_png_bytes(name: &str, bytes: &[u8], ctx: &mut dyn RenderContext) -> Option<LoadedIcon> {
+    let original = match image::load_from_memory_with_format(bytes, image::ImageFormat::Png) {
         Ok(image) => image.into_rgba8(),
         Err(error) => {
-            debug_log!(
-                "[icons] ❌ '{}' is not a valid PNG: {error}",
-                path.display()
-            );
+            debug_log!("[icons] ❌ '{name}' is not a valid PNG: {error}");
             return None;
         }
     };
@@ -116,25 +119,20 @@ pub fn load_png(
         match ctx.load_texture(small.as_raw(), small.width(), small.height()) {
             Ok(texture) => copies.push((prepared as f32, texture)),
             Err(error) => debug_log!(
-                "[icons] ⚠ Could not upload {prepared}px copy of '{}': {error:?}",
-                path.display()
+                "[icons] ⚠ Could not upload {prepared}px copy of '{name}': {error:?}"
             ),
         }
     }
     match ctx.load_texture(original.as_raw(), width, height) {
         Ok(texture) => copies.push((height as f32, texture)),
         Err(error) => {
-            debug_log!(
-                "[icons] ❌ Could not upload '{}': {error:?}",
-                path.display()
-            );
+            debug_log!("[icons] ❌ Could not upload '{name}': {error:?}");
             return None;
         }
     }
 
     debug_log!(
-        "[icons] ✅ Loaded '{}' ({width}x{height}, {} sizes)",
-        path.display(),
+        "[icons] ✅ Loaded '{name}' ({width}x{height}, {} sizes)",
         copies.len()
     );
     Some(LoadedIcon {

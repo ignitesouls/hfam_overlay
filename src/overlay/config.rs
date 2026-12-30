@@ -319,6 +319,8 @@ pub struct HudConfig {
     pub value_color: [f32; 3],
     /// Your IGT turns this colour once you've finished.
     pub finished_color: [f32; 3],
+    /// The FPS counter. None = whatever the player chose on the website.
+    pub show_fps: Option<bool>,
 }
 
 fn rgb(color: [u8; 3]) -> [f32; 3] {
@@ -336,6 +338,7 @@ impl Default for HudConfig {
             label_color: rgb([217, 180, 101]),
             value_color: rgb([244, 240, 230]),
             finished_color: rgb([242, 201, 106]),
+            show_fps: None,
         }
     }
 }
@@ -367,6 +370,7 @@ fn validate_hud(file: HudFileConfig) -> Result<HudConfig, String> {
             .finished_color
             .map(rgb)
             .unwrap_or(defaults.finished_color),
+        show_fps: file.show_fps,
     })
 }
 
